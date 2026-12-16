@@ -1531,23 +1531,19 @@ function FibonacciTierView({
                     No albums in this score range
                   </div>
                 ) : (
-                  group.levels.map((level) => {
-                    const expandedItem = level.items.find(
-                      (item) => item.album.key === expandedAlbumKey,
-                    )
-                    return (
-                      <div
-                        key={level.levelIndex}
-                        className="tierFibonacciLevel"
-                      >
-                        <div className="tierTilesGrid">
-                          {level.items.map(({ album, rank }) => {
-                            const isExpanded = expandedAlbumKey === album.key
-                            const pct = Math.round(album.proportionLiked * 100)
-                            return (
+                  group.levels.map((level) => (
+                    <div
+                      key={level.levelIndex}
+                      className="tierFibonacciLevel"
+                    >
+                      <div className="tierTilesGrid">
+                        {level.items.map(({ album, rank }) => {
+                          const isExpanded = expandedAlbumKey === album.key
+                          const pct = Math.round(album.proportionLiked * 100)
+                          return (
+                            <Fragment key={album.key}>
                               <button
                                 type="button"
-                                key={album.key}
                                 className={`tierAlbumTile ${isExpanded ? 'active' : ''}`}
                                 onClick={() => onToggleExpand(album)}
                                 title={`#${rank} ${album.name} — ${album.primaryArtist} (${pct}% liked, ${album.finalScore.toFixed(1)} pts)`}
@@ -1589,34 +1585,30 @@ function FibonacciTierView({
                                   {album.primaryArtist}
                                 </div>
                               </button>
-                            )
-                          })}
-                        </div>
 
-                        {expandedItem && (
-                          <div className="tierExpandedDrawerWrap">
-                            <TracklistDrawerContent
-                              album={expandedItem.album}
-                              trackFilter={trackFilter}
-                              onChangeTrackFilter={onChangeTrackFilter}
-                              isHydrating={
-                                hydratingAlbumId ===
-                                expandedItem.album.albumId
-                              }
-                              onHydrateAlbum={
-                                onHydrateAlbum
-                                  ? () =>
-                                      onHydrateAlbum(
-                                        expandedItem.album.albumId,
-                                      )
-                                  : undefined
-                              }
-                            />
-                          </div>
-                        )}
+                              {isExpanded && (
+                                <div className="tierExpandedDrawerWrap">
+                                  <TracklistDrawerContent
+                                    album={album}
+                                    trackFilter={trackFilter}
+                                    onChangeTrackFilter={onChangeTrackFilter}
+                                    isHydrating={
+                                      hydratingAlbumId === album.albumId
+                                    }
+                                    onHydrateAlbum={
+                                      onHydrateAlbum
+                                        ? () => onHydrateAlbum(album.albumId)
+                                        : undefined
+                                    }
+                                  />
+                                </div>
+                              )}
+                            </Fragment>
+                          )
+                        })}
                       </div>
-                    )
-                  })
+                    </div>
+                  ))
                 )}
               </div>
             </section>

@@ -2161,7 +2161,9 @@
 }
 
 .tierExpandedDrawerWrap {
-  margin-top: 12px;
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid rgba(30, 215, 96, 0.38);
