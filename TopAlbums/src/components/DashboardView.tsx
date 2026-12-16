@@ -33,6 +33,9 @@ import type {
   RawLibraryDataset,
   ScoredAlbum,
   ScoringWeights,
+  SpotifyTrackFull,
+  TopTrackTimeRange,
+  UserTopTrackEntry,
 } from '../types/spotify'
 
 interface DashboardViewProps {
@@ -125,9 +128,18 @@ export function DashboardView({
   const [fullAlbumsOnly, setFullAlbumsOnly] = useState<boolean>(true)
   const [deduplicateEditions, setDeduplicateEditions] = useState<boolean>(true)
   const [searchQuery, setSearchQuery] = useState<string>('')
-  const [viewLayout, setViewLayout] = useState<
-    'grid' | 'list' | 'tier' | 'artist'
+  const [topSection, setTopSection] = useState<'albums' | 'artists' | 'songs'>(
+    'albums',
+  )
+  const [albumViewLayout, setAlbumViewLayout] = useState<
+    'grid' | 'list' | 'tier'
   >('grid')
+  const viewLayout: 'grid' | 'list' | 'tier' | 'artist' =
+    topSection === 'artists' ? 'artist' : albumViewLayout
+  const topTracksCount = useMemo(
+    () => Object.keys(dataset.topTracksMap).length,
+    [dataset.topTracksMap],
+  )
   const [gridColumns, setGridColumns] = useState<number>(DEFAULT_GRID_COLUMNS)
   const [gradeBasedTiering, setGradeBasedTiering] = useState<boolean>(false)
   const [selectedArtistKey, setSelectedArtistKey] = useState<string | null>(
@@ -299,6 +311,77 @@ export function DashboardView({
 
   return (
     <div className="dashboardWrap">
+      {/* Top-level Section Switcher: Albums, Artists, Songs */}
+      <div
+        className="topMusicNav"
+        role="tablist"
+        aria-label="Top Music sections"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={topSection === 'albums'}
+          className={`topMusicTab ${topSection === 'albums' ? 'active' : ''}`}
+          onClick={() => {
+            setTopSection('albums')
+            setExpandedAlbumKey(null)
+          }}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">
+            💿
+          </span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Albums</span>
+            <span className="topMusicTabSub">
+              Grid, Ranking Table &amp; Tiering
+            </span>
+          </span>
+          <span className="topMusicTabCount">{scoredAlbums.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={topSection === 'artists'}
+          className={`topMusicTab ${topSection === 'artists' ? 'active' : ''}`}
+          onClick={() => {
+            setTopSection('artists')
+            setExpandedAlbumKey(null)
+          }}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">
+            🎤
+          </span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Artists</span>
+            <span className="topMusicTabSub">
+              Full Catalogs &amp; Artist Tier Lists
+            </span>
+          </span>
+          <span className="topMusicTabCount">{artistGroups.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={topSection === 'songs'}
+          className={`topMusicTab ${topSection === 'songs' ? 'active' : ''}`}
+          onClick={() => {
+            setTopSection('songs')
+            setExpandedAlbumKey(null)
+          }}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">
+            🎵
+          </span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Songs</span>
+            <span className="topMusicTabSub">
+              All-Time, 6 Months &amp; 4 Weeks
+            </span>
+          </span>
+          <span className="topMusicTabCount">{topTracksCount}</span>
+        </button>
+      </div>
+
       {/* Top User & Summary Header */}
       <div className="card dashTopCard">
         <div className="dashHeader">
@@ -316,11 +399,19 @@ export function DashboardView({
                 </span>
               )}
             </div>
-            <h2 className="dashTitle">Your Top Albums by Liked Songs</h2>
+            <h2 className="dashTitle">
+              {topSection === 'songs'
+                ? 'Your Top Songs by Time Window'
+                : topSection === 'artists'
+                  ? 'Your Top Artists by Liked Songs'
+                  : 'Your Top Albums by Liked Songs'}
+            </h2>
             <p className="muted">
-              Ranked by proportion of liked tracks, album depth, and your most
-              played Spotify Top Tracks. Click any album to inspect liked vs.
-              unliked songs.
+              {topSection === 'songs'
+                ? 'Your Top 50 most-streamed Spotify tracks across All-Time, Last 6 Months, and Last 4 Weeks.'
+                : topSection === 'artists'
+                  ? "Explore each artist's full catalog, compare album scores against their artist average, and build custom shareable artist tier lists."
+                  : 'Ranked by proportion of liked tracks, album depth, and your most played Spotify Top Tracks. Click any album to inspect liked vs. unliked songs.'}
             </p>
           </div>
           <div className="dashActions">
@@ -329,7 +420,7 @@ export function DashboardView({
                 type="button"
                 className="button demoBtn small"
                 onClick={onStartDemo}
-                title="Preview TopAlbums with a mock library — your Spotify session and cache are not touched"
+                title="Preview Top Music with a mock library — your Spotify session and cache are not touched"
               >
                 ▶ Try Interactive Demo
               </button>
@@ -408,7 +499,8 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Interactive Controls & Filter Bar */}
+      {/* Interactive Controls & Filter Bar (Albums & Artists) */}
+      {topSection !== 'songs' && (
       <div className="card controlsCard">
         <div className="controlsTopRow">
           <div className="controlGroup">
@@ -453,43 +545,40 @@ export function DashboardView({
 
           <div className="controlGroup">
             <span className="controlHeading">
-              View Layout
-              <InfoTooltip
-                title="View Layouts"
-                body="Switch between Grid Cards, a sortable Ranking Table, Fibonacci Tiering (S = 1+2, A = 3+5, B = 8+13, etc.), or Artist View to inspect an artist's full catalog & build custom shareable artist tier lists."
-              />
+              {topSection === 'artists' ? 'Artist Export' : 'View Layout'}
+              {topSection === 'albums' && (
+                <InfoTooltip
+                  title="View Layouts"
+                  body="Switch between Grid Cards, a sortable Ranking Table, or Fibonacci Tiering (S = 1+2, A = 3+5, B = 8+13, etc.). Use the Artists tab at the top to inspect an artist's full catalog & build custom shareable artist tier lists."
+                />
+              )}
             </span>
             <div className="viewLayoutActionRow">
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={`segBtn ${viewLayout === 'grid' ? 'active' : ''}`}
-                  onClick={() => setViewLayout('grid')}
-                >
-                  ⊞ Grid Cards
-                </button>
-                <button
-                  type="button"
-                  className={`segBtn ${viewLayout === 'list' ? 'active' : ''}`}
-                  onClick={() => setViewLayout('list')}
-                >
-                  ☰ Ranking Table
-                </button>
-                <button
-                  type="button"
-                  className={`segBtn ${viewLayout === 'tier' ? 'active' : ''}`}
-                  onClick={() => setViewLayout('tier')}
-                >
-                  🏆 Tiering
-                </button>
-                <button
-                  type="button"
-                  className={`segBtn ${viewLayout === 'artist' ? 'active' : ''}`}
-                  onClick={() => setViewLayout('artist')}
-                >
-                  🎤 Artist View
-                </button>
-              </div>
+              {topSection === 'albums' && (
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={`segBtn ${albumViewLayout === 'grid' ? 'active' : ''}`}
+                    onClick={() => setAlbumViewLayout('grid')}
+                  >
+                    ⊞ Grid Cards
+                  </button>
+                  <button
+                    type="button"
+                    className={`segBtn ${albumViewLayout === 'list' ? 'active' : ''}`}
+                    onClick={() => setAlbumViewLayout('list')}
+                  >
+                    ☰ Ranking Table
+                  </button>
+                  <button
+                    type="button"
+                    className={`segBtn ${albumViewLayout === 'tier' ? 'active' : ''}`}
+                    onClick={() => setAlbumViewLayout('tier')}
+                  >
+                    🏆 Tiering
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 className="button shareDownloadBtn"
@@ -698,9 +787,12 @@ export function DashboardView({
           />
         </div>
       </div>
+      )}
 
       {/* Results Area */}
-      {scoredAlbums.length === 0 ? (
+      {topSection === 'songs' ? (
+        <TopSongsView dataset={dataset} onRefreshLibrary={onRefreshLibrary} />
+      ) : scoredAlbums.length === 0 ? (
         <div className="card emptyState">
           <h3>No albums match your current filters</h3>
           <p className="muted">
@@ -2574,6 +2666,271 @@ function MobileSaveImageModal({ preview, onClose }: MobileSaveImageModalProps) {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+const TOP_SONG_WINDOWS: {
+  id: TopTrackTimeRange
+  label: string
+  subtitle: string
+}[] = [
+  { id: 'long_term', label: 'All-Time', subtitle: 'Several years of listening' },
+  { id: 'medium_term', label: 'Last 6 Months', subtitle: 'Medium-term rotation' },
+  { id: 'short_term', label: 'Last 4 Weeks', subtitle: 'Recent heavy rotation' },
+]
+
+function TopSongsView({
+  dataset,
+  onRefreshLibrary,
+}: {
+  dataset: RawLibraryDataset
+  onRefreshLibrary?: () => void
+}) {
+  const [timeRange, setTimeRange] = useState<TopTrackTimeRange>('long_term')
+  const [songQuery, setSongQuery] = useState<string>('')
+
+  const savedLookup = useMemo(() => {
+    const byId = new Map<string, SpotifyTrackFull>()
+    const likedIds = new Set<string>()
+    for (const item of dataset.savedTracks) {
+      if (!item.track?.id) continue
+      likedIds.add(item.track.id)
+      byId.set(item.track.id, item.track)
+    }
+    return { byId, likedIds }
+  }, [dataset.savedTracks])
+
+  const countsByRange = useMemo(() => {
+    const counts: Record<TopTrackTimeRange, number> = {
+      long_term: 0,
+      medium_term: 0,
+      short_term: 0,
+    }
+    for (const entry of Object.values(dataset.topTracksMap)) {
+      for (const r of entry.ranges) {
+        counts[r] += 1
+      }
+    }
+    return counts
+  }, [dataset.topTracksMap])
+
+  const rankedSongs = useMemo(() => {
+    const items: {
+      entry: UserTopTrackEntry
+      rank: number
+      track: SpotifyTrackFull | undefined
+      isLiked: boolean
+    }[] = []
+
+    for (const entry of Object.values(dataset.topTracksMap)) {
+      if (!entry.ranges.includes(timeRange)) continue
+      const rank = entry.rankByRange?.[timeRange] ?? entry.bestRank
+      const track = entry.track ?? savedLookup.byId.get(entry.trackId)
+      const isLiked = savedLookup.likedIds.has(entry.trackId)
+      items.push({ entry, rank, track, isLiked })
+    }
+
+    items.sort((a, b) => a.rank - b.rank)
+
+    const q = songQuery.trim().toLowerCase()
+    if (!q) return items
+
+    return items.filter(({ entry, track }) => {
+      const title = (track?.name ?? entry.normalizedTitle).toLowerCase()
+      const artists = (
+        track?.artists.map((a) => a.name).join(', ') ?? entry.primaryArtistName
+      ).toLowerCase()
+      const albumName = (track?.album.name ?? '').toLowerCase()
+      return title.includes(q) || artists.includes(q) || albumName.includes(q)
+    })
+  }, [dataset.topTracksMap, timeRange, songQuery, savedLookup])
+
+  const activeWindowMeta =
+    TOP_SONG_WINDOWS.find((w) => w.id === timeRange) ?? TOP_SONG_WINDOWS[0]
+
+  return (
+    <div className="songsViewWrap">
+      <div className="card songsControlsCard">
+        <div className="songsControlsTop">
+          <div className="controlGroup">
+            <span className="controlHeading">
+              Spotify Time Window
+              <InfoTooltip
+                title="Spotify Top Tracks Time Windows"
+                body="Spotify Web API (/v1/me/top/tracks) provides your Top 50 tracks across three windows: All-Time (long_term), Last 6 Months (medium_term), and Last 4 Weeks (short_term)."
+              />
+            </span>
+            <div className="segmented" role="tablist" aria-label="Time window">
+              {TOP_SONG_WINDOWS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={timeRange === w.id}
+                  className={`segBtn ${timeRange === w.id ? 'active' : ''}`}
+                  onClick={() => setTimeRange(w.id)}
+                >
+                  {w.label} ({countsByRange[w.id]})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <input
+            type="search"
+            className="input songsSearchBox"
+            placeholder="Filter songs by title, artist, or album…"
+            value={songQuery}
+            onChange={(e) => setSongQuery(e.target.value)}
+          />
+        </div>
+        <div className="muted" style={{ fontSize: 12 }}>
+          Showing <strong>{activeWindowMeta.label}</strong> ({activeWindowMeta.subtitle})
+        </div>
+      </div>
+
+      {rankedSongs.length === 0 ? (
+        <div className="card emptyState">
+          <h3>
+            {songQuery.trim()
+              ? `No songs match "${songQuery.trim()}"`
+              : `No Top Songs found for ${activeWindowMeta.label}`}
+          </h3>
+          <p className="muted">
+            {songQuery.trim()
+              ? 'Try clearing your search filter or switching time windows.'
+              : 'Try switching to another time window or refreshing your library to sync the latest Top Tracks from Spotify.'}
+          </p>
+          {!songQuery.trim() && onRefreshLibrary && (
+            <button
+              type="button"
+              className="button small"
+              style={{ marginTop: 12 }}
+              onClick={onRefreshLibrary}
+            >
+              ↻ Refresh Library
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="card songsListCard">
+          <div className="songsList">
+            {rankedSongs.map(({ entry, rank, track, isLiked }) => {
+              const title = track?.name ?? entry.normalizedTitle
+              const artistNames =
+                track?.artists.map((a) => a.name).join(', ') ||
+                entry.primaryArtistName
+              const albumName = track?.album.name ?? ''
+              const coverUrl =
+                track?.album.images?.[1]?.url ?? track?.album.images?.[0]?.url
+              const fallbackCoverUrl =
+                track?.album.images?.[track.album.images.length - 1]?.url
+              const spotifyUrl = track?.external_urls?.spotify
+
+              return (
+                <div key={entry.trackId} className="songRow">
+                  <div
+                    className={`songRank ${
+                      rank === 1
+                        ? 'top1'
+                        : rank === 2
+                          ? 'top2'
+                          : rank === 3
+                            ? 'top3'
+                            : ''
+                    }`}
+                  >
+                    #{rank}
+                  </div>
+
+                  {coverUrl ? (
+                    <img
+                      src={coverUrl}
+                      alt={albumName || title}
+                      className="songCover"
+                      loading="lazy"
+                      onError={(e) =>
+                        handleAlbumCoverError(e, fallbackCoverUrl)
+                      }
+                    />
+                  ) : (
+                    <div className="songCoverPlaceholder" aria-hidden="true">
+                      🎵
+                    </div>
+                  )}
+
+                  <div className="songMain">
+                    <div className="songTitleRow">
+                      {spotifyUrl ? (
+                        <a
+                          href={spotifyUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="songTitleLink"
+                        >
+                          {title}
+                        </a>
+                      ) : (
+                        <span className="songTitleText">{title}</span>
+                      )}
+                      {isLiked && (
+                        <span className="metaBadge noSkip">♥ Liked</span>
+                      )}
+                    </div>
+                    <div className="songMetaLine">
+                      <span className="songArtists">{artistNames}</span>
+                      {albumName && (
+                        <>
+                          <span className="songMetaDot">•</span>
+                          <span className="songAlbum">{albumName}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="songRanges">
+                    {(['long_term', 'medium_term', 'short_term'] as TopTrackTimeRange[])
+                      .filter((r) => entry.ranges.includes(r))
+                      .map((r) => {
+                        const rRank = entry.rankByRange?.[r]
+                        return (
+                          <span
+                            key={r}
+                            className={`songRangePill ${r === timeRange ? 'current' : ''}`}
+                          >
+                            {RANGE_LABELS[r]}
+                            {rRank ? ` #${rRank}` : ''}
+                          </span>
+                        )
+                      })}
+                  </div>
+
+                  <div className="songRight">
+                    {track?.duration_ms ? (
+                      <span className="songDuration">
+                        {formatDuration(track.duration_ms)}
+                      </span>
+                    ) : null}
+                    {spotifyUrl && (
+                      <a
+                        href={spotifyUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="button secondary small"
+                        style={{ textDecoration: 'none' }}
+                        title="Open song in Spotify"
+                      >
+                        ↗
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -83,6 +83,7 @@ export interface UserTopTrackEntry {
   ranges: TopTrackTimeRange[]
   rankByRange?: Partial<Record<TopTrackTimeRange, number>>
   scoreBoost: number // 0..1 normalized boost for this track
+  track?: SpotifyTrackFull
 }
 
 export interface RawLibraryDataset {

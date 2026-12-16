@@ -71,6 +71,18 @@ export function buildDemoLibraryDataset(): RawLibraryDataset {
       const trackSpotifyUrl = buildSpotifySearchUrl(
         `${t.name} ${spec.artistName}`,
       )
+      const trackObj = {
+        id: trackId,
+        name: t.name,
+        track_number: index + 1,
+        disc_number: 1,
+        duration_ms: t.durationSec * 1000,
+        artists: [artistObj],
+        album: albumSimple,
+        popularity: t.popularity ?? 75,
+        external_urls: { spotify: trackSpotifyUrl },
+      }
+
       if (t.topRank && t.topRanges) {
         const rankByRange = Object.fromEntries(
           t.topRanges.map((r, idx) => [r, Math.min(50, t.topRank! + idx * 2)]),
@@ -86,23 +98,14 @@ export function buildDemoLibraryDataset(): RawLibraryDataset {
             1,
             (51 - t.topRank) / 50 + 0.1 * (t.topRanges.length - 1),
           ),
+          track: trackObj,
         }
       }
 
       if (t.liked) {
         savedTracks.push({
           added_at: t.addedAt || '2026-09-01T12:00:00Z',
-          track: {
-            id: trackId,
-            name: t.name,
-            track_number: index + 1,
-            disc_number: 1,
-            duration_ms: t.durationSec * 1000,
-            artists: [artistObj],
-            album: albumSimple,
-            popularity: t.popularity ?? 75,
-            external_urls: { spotify: trackSpotifyUrl },
-          },
+          track: trackObj,
         })
       }
 

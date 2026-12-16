@@ -400,9 +400,13 @@ export async function fetchUserLibraryAndMetadata(
             ranges: [range],
             rankByRange: { [range]: rank },
             scoreBoost: rankBoost,
+            track,
           }
         } else {
           existing.bestRank = Math.min(existing.bestRank, rank)
+          if (!existing.track) {
+            existing.track = track
+          }
           if (!existing.ranges.includes(range)) {
             existing.ranges.push(range)
           }

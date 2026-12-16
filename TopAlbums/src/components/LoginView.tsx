@@ -95,12 +95,12 @@ export function LoginView({
   return (
     <div className="loginContainer">
       <div className="card heroCard">
-        <div className="heroBadge">SPOTKIT • TOP ALBUMS</div>
+        <div className="heroBadge">SPOTKIT • TOP MUSIC</div>
         <h1 className="heroTitle">
           Discover the albums you <span>actually finish.</span>
         </h1>
         <p className="heroLead">
-          Most stats tools only count play frequency. <strong>TopAlbums</strong>{' '}
+          Most stats tools only count play frequency. <strong>Top Music</strong>{' '}
           scans your Spotify <em>Liked Songs</em>, hydrates full album
           tracklists, and ranks your true favourite records by completion
           proportion, volume, and your Top 50 tracks.
@@ -227,7 +227,7 @@ export function LoginView({
             <form className="configForm" onSubmit={handleSaveConfig}>
               <div className="configHint">
                 <p>
-                  <strong>TopAlbums is already pre-configured</strong> with
+                  <strong>Top Music is already pre-configured</strong> with
                   built-in Spotify credentials (hidden for security).
                   Only enter values below if you have registered your own
                   Spotify Developer App and want to override the default Client

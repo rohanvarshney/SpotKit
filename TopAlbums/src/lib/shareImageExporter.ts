@@ -2018,7 +2018,7 @@ function drawFooterSignatureBar(
   ctx.fillText('SpotKit', 48, centerY)
   const spotW = ctx.measureText('SpotKit').width
   ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
-  ctx.fillText(' / TopAlbums', 48 + spotW, centerY)
+  ctx.fillText(' / Top Music', 48 + spotW, centerY)
 
   ctx.textAlign = 'right'
   ctx.font = `600 13px ${FONT_MONO}`

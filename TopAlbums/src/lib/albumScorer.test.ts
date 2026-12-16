@@ -1857,4 +1857,21 @@ describe('albumScorer', () => {
     expect(canShareImageFile(testFile, { canShare: () => true, share: async () => {} })).toBe(true)
     expect(await shareImageFile(testFile, { canShare: () => false })).toBe('unsupported')
   })
+
+  it('populates track metadata on demo topTracksMap entries across all 3 Spotify time windows', () => {
+    const demo = buildDemoLibraryDataset()
+    const entries = Object.values(demo.topTracksMap)
+    expect(entries.length).toBeGreaterThan(0)
+
+    for (const range of ['long_term', 'medium_term', 'short_term'] as const) {
+      const inRange = entries.filter((e) => e.ranges.includes(range))
+      expect(inRange.length).toBeGreaterThan(0)
+      for (const entry of inRange) {
+        expect(entry.track).toBeDefined()
+        expect(entry.track?.name.length).toBeGreaterThan(0)
+        expect(entry.track?.album.name.length).toBeGreaterThan(0)
+        expect(entry.rankByRange?.[range]).toBeGreaterThan(0)
+      }
+    }
+  })
 })

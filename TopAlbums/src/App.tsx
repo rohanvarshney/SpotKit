@@ -437,7 +437,7 @@ export function App() {
           <div className="headerBrandGroup">
             <div>
               <div className="brandTitle">
-                <span className="brandAccent">SpotKit</span> / TopAlbums
+                <span className="brandAccent">SpotKit</span> / Top Music
               </div>
               <div className="brandSubtitle">
                 Rank your favourite albums by proportion of Liked Songs &amp;
@@ -464,7 +464,7 @@ export function App() {
                 type="button"
                 className="button demoBtn small"
                 onClick={() => handleStartDemo(false)}
-                title="Explore TopAlbums offline with a mock library — your Spotify session and cache are not touched"
+                title="Explore Top Music offline with a mock library — your Spotify session and cache are not touched"
               >
                 ▶ Interactive Demo
               </button>
