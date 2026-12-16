@@ -123,8 +123,8 @@ export function DashboardView({
   const [rankingMode, setRankingMode] = useState<RankingMode>('weighted')
   const [customWeights, setCustomWeights] =
     useState<ScoringWeights>(DEFAULT_WEIGHTS)
-  const [minTotalTracks, setMinTotalTracks] = useState<number>(5)
-  const [minLikedTracks, setMinLikedTracks] = useState<number>(2)
+  const minTotalTracks = 5
+  const minLikedTracks = 2
   const [fullAlbumsOnly, setFullAlbumsOnly] = useState<boolean>(true)
   const [deduplicateEditions, setDeduplicateEditions] = useState<boolean>(true)
   const [searchQuery, setSearchQuery] = useState<string>('')
@@ -701,32 +701,6 @@ export function DashboardView({
         )}
 
         <div className="filtersRow">
-          <label className="sliderFilter">
-            <span>
-              Min Album Length: <strong>{minTotalTracks} tracks</strong>
-            </span>
-            <input
-              type="range"
-              min={1}
-              max={12}
-              value={minTotalTracks}
-              onChange={(e) => setMinTotalTracks(Number(e.target.value))}
-            />
-          </label>
-
-          <label className="sliderFilter">
-            <span>
-              Min Liked on Album: <strong>{minLikedTracks} songs</strong>
-            </span>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={minLikedTracks}
-              onChange={(e) => setMinLikedTracks(Number(e.target.value))}
-            />
-          </label>
-
           {(viewLayout === 'grid' || viewLayout === 'artist') && (
             <label className="sliderFilter">
               <span>
