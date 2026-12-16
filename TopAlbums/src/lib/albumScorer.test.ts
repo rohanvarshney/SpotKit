@@ -1470,10 +1470,10 @@ describe('albumScorer', () => {
     ).toBe(true)
   })
 
-  it('supports up to 8 cards per row without mobile/tablet media query column caps', async () => {
-    expect(MIN_GRID_COLUMNS).toBe(2)
-    expect(DEFAULT_GRID_COLUMNS).toBe(3)
-    expect(MAX_GRID_COLUMNS).toBe(8)
+  it('supports 4 to 12 cards per row without mobile/tablet media query column caps', async () => {
+    expect(MIN_GRID_COLUMNS).toBe(4)
+    expect(DEFAULT_GRID_COLUMNS).toBe(4)
+    expect(MAX_GRID_COLUMNS).toBe(12)
 
     const fsModule = 'node:fs'
     const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as {
@@ -1482,7 +1482,7 @@ describe('albumScorer', () => {
     const appCss = readFileSync(new URL('../App.css', import.meta.url), 'utf8')
 
     expect(appCss).toMatch(
-      /\.albumsGridCards\s*\{[^}]*grid-template-columns:\s*repeat\(var\(--grid-cols,\s*3\),\s*minmax\(0,\s*1fr\)\)/s,
+      /\.albumsGridCards\s*\{[^}]*grid-template-columns:\s*repeat\(var\(--grid-cols,\s*4\),\s*minmax\(0,\s*1fr\)\)/s,
     )
     expect(appCss).toMatch(
       /\.gridAlbumCard\s*\{[^}]*container-type:\s*inline-size/s,

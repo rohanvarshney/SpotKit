@@ -108,9 +108,9 @@ function InfoTooltip({ title, body }: InfoTooltipProps) {
   )
 }
 
-export const MIN_GRID_COLUMNS = 2
-export const MAX_GRID_COLUMNS = 8
-export const DEFAULT_GRID_COLUMNS = 3
+export const MIN_GRID_COLUMNS = 4
+export const MAX_GRID_COLUMNS = 12
+export const DEFAULT_GRID_COLUMNS = 4
 
 export function DashboardView({
   dataset,
@@ -125,8 +125,8 @@ export function DashboardView({
     useState<ScoringWeights>(DEFAULT_WEIGHTS)
   const minTotalTracks = 5
   const minLikedTracks = 2
-  const [fullAlbumsOnly, setFullAlbumsOnly] = useState<boolean>(true)
-  const [deduplicateEditions, setDeduplicateEditions] = useState<boolean>(true)
+  const fullAlbumsOnly = true
+  const deduplicateEditions = true
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [topSection, setTopSection] = useState<'albums' | 'artists' | 'songs'>(
     'albums',
@@ -177,8 +177,6 @@ export function DashboardView({
       customWeights,
       minTotalTracks,
       minLikedTracks,
-      fullAlbumsOnly,
-      deduplicateEditions,
       searchQuery,
     ],
   )
@@ -404,7 +402,15 @@ export function DashboardView({
                 ? 'Your Top Songs by Time Window'
                 : topSection === 'artists'
                   ? 'Your Top Artists by Liked Songs'
-                  : 'Your Top Albums by Liked Songs'}
+                  : (
+                    <>
+                      Your Top Albums by Liked Songs
+                      <InfoTooltip
+                        title="Automatic Album Filters"
+                        body="Full Albums Only (excludes Singles/EPs) and Merge Deluxe & Remastered Editions are both enabled automatically so your album rankings stay focused on complete releases without duplicate editions."
+                      />
+                    </>
+                  )}
             </h2>
             <p className="muted">
               {topSection === 'songs'
@@ -716,24 +722,6 @@ export function DashboardView({
               />
             </label>
           )}
-
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={fullAlbumsOnly}
-              onChange={(e) => setFullAlbumsOnly(e.target.checked)}
-            />
-            <span>Full Albums Only (exclude Singles/EPs)</span>
-          </label>
-
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={deduplicateEditions}
-              onChange={(e) => setDeduplicateEditions(e.target.checked)}
-            />
-            <span>Merge Deluxe &amp; Remastered Editions</span>
-          </label>
 
           {viewLayout === 'tier' && (
             <label className="toggle">

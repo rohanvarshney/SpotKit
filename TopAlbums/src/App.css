@@ -1219,7 +1219,7 @@
    ========================================= */
 .albumsGridCards {
   display: grid;
-  grid-template-columns: repeat(var(--grid-cols, 3), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--grid-cols, 4), minmax(0, 1fr));
   gap: 18px;
   align-items: start;
   min-width: 0;
@@ -1239,13 +1239,24 @@
   gap: 10px;
 }
 
+.albumsGridCards.cols-9,
+.albumsGridCards.cols-10,
+.albumsGridCards.cols-11,
+.albumsGridCards.cols-12 {
+  gap: 8px;
+}
+
 .albumsGridCards.cols-5 .gridAlbumCard:not(.expanded),
 .albumsGridCards.cols-6 .gridAlbumCard:not(.expanded) {
   border-radius: 14px;
 }
 
 .albumsGridCards.cols-7 .gridAlbumCard:not(.expanded),
-.albumsGridCards.cols-8 .gridAlbumCard:not(.expanded) {
+.albumsGridCards.cols-8 .gridAlbumCard:not(.expanded),
+.albumsGridCards.cols-9 .gridAlbumCard:not(.expanded),
+.albumsGridCards.cols-10 .gridAlbumCard:not(.expanded),
+.albumsGridCards.cols-11 .gridAlbumCard:not(.expanded),
+.albumsGridCards.cols-12 .gridAlbumCard:not(.expanded) {
   border-radius: 12px;
 }
 
@@ -1260,12 +1271,20 @@
   }
 
   .albumsGridCards.cols-7,
-  .albumsGridCards.cols-8 {
+  .albumsGridCards.cols-8,
+  .albumsGridCards.cols-9,
+  .albumsGridCards.cols-10,
+  .albumsGridCards.cols-11,
+  .albumsGridCards.cols-12 {
     gap: 6px;
   }
 
   .albumsGridCards.cols-7 .gridAlbumCard:not(.expanded),
-  .albumsGridCards.cols-8 .gridAlbumCard:not(.expanded) {
+  .albumsGridCards.cols-8 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-9 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-10 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-11 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-12 .gridAlbumCard:not(.expanded) {
     border-radius: 10px;
   }
 }
@@ -1300,7 +1319,11 @@
     gap: 4px;
   }
 
-  .albumsGridCards.cols-8 {
+  .albumsGridCards.cols-8,
+  .albumsGridCards.cols-9,
+  .albumsGridCards.cols-10,
+  .albumsGridCards.cols-11,
+  .albumsGridCards.cols-12 {
     gap: 3px;
   }
 
@@ -1318,7 +1341,11 @@
   }
 
   .albumsGridCards.cols-7 .gridAlbumCard:not(.expanded),
-  .albumsGridCards.cols-8 .gridAlbumCard:not(.expanded) {
+  .albumsGridCards.cols-8 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-9 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-10 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-11 .gridAlbumCard:not(.expanded),
+  .albumsGridCards.cols-12 .gridAlbumCard:not(.expanded) {
     border-radius: 6px;
   }
 
