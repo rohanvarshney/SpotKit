@@ -2220,10 +2220,9 @@
   height: 20px;
   width: auto;
   display: block;
-  /* logo.png is black serif text on a white background:
-     invert(1) + screen blend makes the background transparent and the mark crisp white */
+  /* logo-transparent.png is black serif text on a transparent background:
+     invert(1) turns the mark crisp white on the dark theme */
   filter: invert(1);
-  mix-blend-mode: screen;
   opacity: 0.78;
 }
 

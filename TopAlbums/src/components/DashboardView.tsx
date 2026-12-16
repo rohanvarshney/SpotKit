@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { applyFallbackImageOnError } from '../../../shared/demoArtwork'
 import freehandSignatureUrl from '../assets/freehand-signature-3.png'
-import brandLogoUrl from '../assets/logo.png'
+import brandLogoUrl from '../assets/logo-transparent.png'
 import { DEFAULT_WEIGHTS, scoreAndFilterAlbums } from '../lib/albumScorer'
 import {
   buildArtistGroups,

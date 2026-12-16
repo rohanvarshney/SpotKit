@@ -65,7 +65,6 @@
   width: auto;
   display: block;
   filter: invert(1);
-  mix-blend-mode: screen;
   opacity: 0.78;
 }
 

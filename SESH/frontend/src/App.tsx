@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import freehandSignatureUrl from './assets/freehand-signature-3.png'
-import brandLogoUrl from './assets/logo.png'
+import brandLogoUrl from './assets/logo-transparent.png'
 import type {
   ProcessorProgress,
   SummaryResult,

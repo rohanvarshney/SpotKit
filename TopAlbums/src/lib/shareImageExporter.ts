@@ -2889,7 +2889,7 @@ export async function renderShareImageCanvas(
     coverMap.set(entry.key, entry.res.asset)
   }
 
-  const logoAsset = processSignatureAsset(rawLogoRes.asset, 'invert-white-bg')
+  const logoAsset = processSignatureAsset(rawLogoRes.asset, 'invert-alpha')
   const signatureAsset = processSignatureAsset(
     rawSigRes.asset,
     'invert-alpha',

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import freehandSignatureUrl from './assets/freehand-signature-3.png'
-import brandLogoUrl from './assets/logo.png'
+import brandLogoUrl from './assets/logo-transparent.png'
 import { LoginView } from './components/LoginView'
 import { PlaylistResultView } from './components/PlaylistResultView'
 import { SequencingView } from './components/SequencingView'
