@@ -193,7 +193,7 @@
       }
       .toolsGrid {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(3, 1fr);
         gap: 20px;
       }
       @media (max-width: 900px) {
@@ -306,6 +306,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
+        flex-wrap: wrap;
       }
       .demoLink {
         position: relative;
@@ -424,32 +425,14 @@
             <h2 class="toolTitle">MakeASet</h2>
             <p class="toolDesc">
               Analyzes <em>Liked Songs</em> or public playlists by song key &amp;
-              BPM to build smooth, track-by-track sets from your opener.
+              BPM—switch between <strong>Automatic</strong> full-set sequencing
+              with live reasoning logs and <strong>Manual</strong> track-by-track
+              set building.
             </p>
           </div>
           <div class="ctaRow">
             <a href="./MakeASet/" class="ctaLink stretchedLink">Launch MakeASet →</a>
             <a href="./MakeASet/?demo" class="demoLink">▶ Try Demo</a>
-          </div>
-        </div>
-
-        <!-- Tool 4: DJMyPlaylist -->
-        <div class="toolCard hasStretchedLink">
-          <div>
-            <div class="cardTop">
-              <div class="toolIcon">🎧</div>
-              <span class="statusPill live">Live</span>
-            </div>
-            <h2 class="toolTitle">DJMyPlaylist</h2>
-            <p class="toolDesc">
-              Like <em>MakeASet</em>, automatically—sequences <em>Liked Songs</em>
-              or public playlists (all or top <code>X</code>) by song key &amp;
-              BPM, with live reasoning logs and export.
-            </p>
-          </div>
-          <div class="ctaRow">
-            <a href="./DJMyPlaylist/" class="ctaLink stretchedLink">Launch DJMyPlaylist →</a>
-            <a href="./DJMyPlaylist/?demo" class="demoLink">▶ Try Demo</a>
           </div>
         </div>
       </main>

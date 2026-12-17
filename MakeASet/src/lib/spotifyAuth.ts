@@ -5,11 +5,16 @@ import {
   SPOTIFY_SCOPES,
   getEffectiveSpotifyConfig,
 } from '../config/spotify'
-import type { AnalyzedCrate } from '../types/spotify'
+import type {
+  AnalyzedCrate,
+  BuildMode,
+  NarrationLogEntry,
+} from '../types/spotify'
 
 const VERIFIER_KEY = 'makeaset_pkce_verifier'
 const STATE_KEY = 'makeaset_pkce_state'
 const TOKEN_KEY = 'makeaset_spotify_token'
+const DJMYPLAYLIST_TOKEN_KEY = 'djmyplaylist_spotify_token'
 const TOPALBUMS_TOKEN_KEY = 'topalbums_spotify_token'
 const PENDING_SET_STATE_KEY = 'makeaset_pending_set_state'
 
@@ -23,8 +28,13 @@ export interface StoredSpotifyToken {
 
 export interface PendingSetRestoreState {
   crate: AnalyzedCrate
+  buildMode: BuildMode
   setTrackIds: string[]
   returnToSummary: boolean
+  maxTracks: number | null
+  preferredOpenerId: string | null
+  orderedTrackIds: string[]
+  narrationLogs: NarrationLogEntry[]
 }
 
 function generateRandomString(length: number): string {
@@ -172,14 +182,29 @@ export async function getValidAccessToken(): Promise<string | null> {
     window.sessionStorage.getItem(TOKEN_KEY)
 
   if (ownRaw) {
-    const token = await resolveStoredToken(ownRaw, TOKEN_KEY, false)
+    const token = await resolveStoredToken(ownRaw, TOKEN_KEY, 'own')
+    if (token) return token
+  }
+
+  // Convenience: reuse a valid legacy DJMyPlaylist token if MakeASet has none yet
+  const djMyPlaylistRaw = window.localStorage.getItem(DJMYPLAYLIST_TOKEN_KEY)
+  if (djMyPlaylistRaw) {
+    const token = await resolveStoredToken(
+      djMyPlaylistRaw,
+      DJMYPLAYLIST_TOKEN_KEY,
+      'djmyplaylist',
+    )
     if (token) return token
   }
 
   // Convenience: reuse a valid TopAlbums token if MakeASet has none yet
   const sharedRaw = window.localStorage.getItem(TOPALBUMS_TOKEN_KEY)
   if (sharedRaw) {
-    const token = await resolveStoredToken(sharedRaw, TOPALBUMS_TOKEN_KEY, true)
+    const token = await resolveStoredToken(
+      sharedRaw,
+      TOPALBUMS_TOKEN_KEY,
+      'topalbums',
+    )
     if (token) return token
   }
 
@@ -189,12 +214,21 @@ export async function getValidAccessToken(): Promise<string | null> {
 async function resolveStoredToken(
   raw: string,
   storageKey: string,
-  isTopAlbumsShared: boolean,
+  origin: 'own' | 'djmyplaylist' | 'topalbums',
 ): Promise<string | null> {
   try {
     const parsed = JSON.parse(raw) as StoredSpotifyToken
     if (Date.now() < parsed.expiresAt) {
-      if (isTopAlbumsShared) {
+      if (origin === 'djmyplaylist') {
+        const adopted: StoredSpotifyToken = {
+          accessToken: parsed.accessToken,
+          refreshToken: parsed.refreshToken,
+          expiresAt: parsed.expiresAt,
+          scopes: parsed.scopes ?? [...SPOTIFY_SCOPES],
+          reusedFromTopAlbums: parsed.reusedFromTopAlbums ?? false,
+        }
+        window.localStorage.setItem(TOKEN_KEY, JSON.stringify(adopted))
+      } else if (origin === 'topalbums') {
         const adopted: StoredSpotifyToken = {
           accessToken: parsed.accessToken,
           refreshToken: parsed.refreshToken,
@@ -207,7 +241,10 @@ async function resolveStoredToken(
       return parsed.accessToken
     }
     if (parsed.refreshToken) {
-      return await refreshAccessToken(parsed.refreshToken, isTopAlbumsShared)
+      return await refreshAccessToken(
+        parsed.refreshToken,
+        origin === 'topalbums' || Boolean(parsed.reusedFromTopAlbums),
+      )
     }
   } catch {
     window.localStorage.removeItem(storageKey)
@@ -267,7 +304,11 @@ export function hasPlaylistWriteScope(): boolean {
   if (!raw) return false
   try {
     const parsed = JSON.parse(raw) as StoredSpotifyToken
-    if (parsed.reusedFromTopAlbums && !parsed.scopes?.includes('playlist-modify-private')) {
+    if (
+      parsed.reusedFromTopAlbums &&
+      !parsed.scopes?.includes('playlist-modify-private') &&
+      !parsed.scopes?.includes('playlist-modify-public')
+    ) {
       return false
     }
     if (!parsed.scopes) return true

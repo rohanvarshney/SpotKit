@@ -93,20 +93,22 @@ export function LoginView({
       <div className="card heroCard">
         <div className="heroBadge">SPOTKIT • MAKEASET</div>
         <h1 className="heroTitle">
-          Build your set one <span>harmonic choice at a time.</span>
+          Build your set{' '}
+          <span>automatically or one harmonic choice at a time.</span>
         </h1>
         <p className="heroLead">
           Load your <em>Liked Songs</em> or paste any public Spotify playlist,
-          run track-by-track song key &amp; BPM analysis, pick your opening
-          song, and follow real-time <strong>Cohesion Scores</strong> as the
-          crate re-sorts around every selection.
+          scan every track by <strong>song key &amp; BPM</strong>, and toggle
+          between <strong>Automatic</strong> full-crate sequencing (with
+          optional <code>X</code>-track caps &amp; narrated thought logs) and{' '}
+          <strong>Manual</strong> track-by-track Cohesion building.
         </p>
 
         <div className="featurePills">
+          <span className="pill">⚡ Automatic &amp; Manual Toggle</span>
           <span className="pill">💚 Liked Songs + Public Playlist URL</span>
           <span className="pill">🎡 Song Key + BPM Cohesion</span>
-          <span className="pill">🔄 Live Re-Sort Per Pick</span>
-          <span className="pill">↩ Branch &amp; Revert Anytime</span>
+          <span className="pill">🧠 Recursive Solver + Live Logs</span>
           <span className="pill">🚀 Export Straight to Spotify</span>
         </div>
 

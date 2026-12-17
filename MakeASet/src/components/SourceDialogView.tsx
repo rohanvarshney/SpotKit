@@ -4,16 +4,21 @@
 import { useState } from 'react'
 import { parsePlaylistId } from '../lib/camelotEngine'
 import { DEMO_PLAYLIST_PRESETS } from '../mocks/demoData'
-import type { SourceMode } from '../types/spotify'
+import type { BuildMode, SourceMode } from '../types/spotify'
+import { ModeToggle } from './ModeToggle'
 
 interface SourceDialogViewProps {
   isDemo: boolean
   initialSourceMode: SourceMode
   initialPlaylistUrl: string
+  initialBuildMode: BuildMode
+  initialMaxTracks: number | null
   error: string | null
   onContinue: (
     sourceMode: SourceMode,
     playlistUrl: string,
+    buildMode: BuildMode,
+    maxTracks: number | null,
     skipAnimation?: boolean,
   ) => void
   onSwitchAccount: () => void
@@ -21,23 +26,42 @@ interface SourceDialogViewProps {
   onStartDemo?: () => void
 }
 
+const SUBSET_PRESETS = [10, 15, 20, 30, 50]
+
 export function SourceDialogView({
   isDemo,
   initialSourceMode,
   initialPlaylistUrl,
+  initialBuildMode,
+  initialMaxTracks,
   error,
   onContinue,
   onSwitchAccount,
   onBackToHome,
   onStartDemo,
 }: SourceDialogViewProps) {
+  const [buildMode, setBuildMode] = useState<BuildMode>(initialBuildMode)
   const [sourceMode, setSourceMode] = useState<SourceMode>(initialSourceMode)
   const [playlistUrl, setPlaylistUrl] = useState<string>(initialPlaylistUrl)
+  const [limitEnabled, setLimitEnabled] = useState<boolean>(
+    initialMaxTracks !== null && initialMaxTracks > 0,
+  )
+  const [customCountStr, setCustomCountStr] = useState<string>(
+    initialMaxTracks && initialMaxTracks > 0 ? String(initialMaxTracks) : '15',
+  )
   const [validationError, setValidationError] = useState<string | null>(null)
 
   const trimmedUrl = playlistUrl.trim()
   const parsedPlaylistId = parsePlaylistId(trimmedUrl)
   const needsPlaylistUrl = sourceMode === 'playlist' || sourceMode === 'both'
+
+  const parsedCustomCount = Number.parseInt(customCountStr.trim(), 10)
+  const effectiveMaxTracks: number | null =
+    buildMode === 'auto' && limitEnabled
+      ? Number.isFinite(parsedCustomCount) && parsedCustomCount >= 1
+        ? parsedCustomCount
+        : null
+      : null
 
   const handlePlaylistUrlChange = (val: string) => {
     setPlaylistUrl(val)
@@ -58,6 +82,25 @@ export function SourceDialogView({
     }
   }
 
+  const handleSelectSubsetPreset = (count: number | null) => {
+    setValidationError(null)
+    if (count === null) {
+      setLimitEnabled(false)
+    } else {
+      setLimitEnabled(true)
+      setCustomCountStr(String(count))
+    }
+  }
+
+  const handleCustomCountChange = (val: string) => {
+    setValidationError(null)
+    setCustomCountStr(val)
+    if (val.trim() === '') {
+      return
+    }
+    setLimitEnabled(true)
+  }
+
   const validateAndSubmit = (skipAnimation: boolean) => {
     if (needsPlaylistUrl && !parsedPlaylistId) {
       setValidationError(
@@ -65,8 +108,22 @@ export function SourceDialogView({
       )
       return
     }
+    if (buildMode === 'auto' && limitEnabled) {
+      if (!Number.isFinite(parsedCustomCount) || parsedCustomCount < 2) {
+        setValidationError(
+          'Please enter a subset track limit of at least 2 tracks, or choose Entire Playlist / Crate.',
+        )
+        return
+      }
+    }
     setValidationError(null)
-    onContinue(sourceMode, trimmedUrl, skipAnimation)
+    onContinue(
+      sourceMode,
+      trimmedUrl,
+      buildMode,
+      effectiveMaxTracks,
+      skipAnimation,
+    )
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -80,8 +137,8 @@ export function SourceDialogView({
         <div className="dialogTopRow">
           <div className="heroBadge">
             {isDemo
-              ? 'DEMO MODE • SOURCE SETUP'
-              : 'SPOTIFY CONNECTED • SOURCE SETUP'}
+              ? 'DEMO MODE • MODE & SOURCE SETUP'
+              : 'SPOTIFY CONNECTED • MODE & SOURCE SETUP'}
           </div>
           <div className="row">
             {!isDemo && onStartDemo && (
@@ -113,13 +170,23 @@ export function SourceDialogView({
           </div>
         </div>
 
-        <h2 className="dialogTitle">Choose your crate before analysis</h2>
+        <h2 className="dialogTitle">Choose your mode &amp; crate</h2>
         <p className="dialogLead">
-          By default, MakeASet uses your <strong>Spotify Liked Songs</strong> as
-          your song pool. Confirm below to proceed, or paste a{' '}
-          <strong>public Spotify playlist URL</strong> to analyze a specific
-          playlist or combine both.
+          Choose <strong>Automatic</strong> to let MakeASet sequence your
+          crate by song key &amp; BPM (you can switch to{' '}
+          <strong>Manual</strong> anytime after scanning without re-fetching).
+          By default, MakeASet loads your <strong>Spotify Liked Songs</strong>,
+          or you can paste any public playlist URL.
         </p>
+
+        <ModeToggle
+          mode={buildMode}
+          onChange={(nextMode) => {
+            setBuildMode(nextMode)
+            setValidationError(null)
+          }}
+          variant="cards"
+        />
 
         <div
           className="sourceOptionGrid"
@@ -262,6 +329,71 @@ export function SourceDialogView({
           </div>
         </div>
 
+        {buildMode === 'auto' && (
+          <div className="subsetLimitBox">
+            <div className="subsetLimitHeader">
+              <div>
+                <div className="playlistUrlLabel">
+                  How many tracks should MakeASet sequence?{' '}
+                  <span className="mutedSmall" style={{ fontWeight: 500 }}>
+                    (Optional track cap X)
+                  </span>
+                </div>
+                <p className="mutedSmall" style={{ marginTop: 3 }}>
+                  Sequence the entire playlist, or specify up to{' '}
+                  <strong>X</strong> tracks so the recursive solver selects and
+                  orders the highest-cohesion subset.
+                </p>
+              </div>
+            </div>
+
+            <div className="subsetControlsRow">
+              <div
+                className="subsetChipsGroup"
+                role="group"
+                aria-label="Track Limit Presets"
+              >
+                <button
+                  type="button"
+                  className={`chipToggle ${!limitEnabled ? 'active' : ''}`}
+                  onClick={() => handleSelectSubsetPreset(null)}
+                >
+                  ∞ Entire Crate / Playlist (Default)
+                </button>
+                {SUBSET_PRESETS.map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    className={`chipToggle ${
+                      limitEnabled && parsedCustomCount === count ? 'active' : ''
+                    }`}
+                    onClick={() => handleSelectSubsetPreset(count)}
+                  >
+                    {count} Tracks
+                  </button>
+                ))}
+              </div>
+
+              <label className="customLimitField">
+                <span className="mutedSmall">Custom max tracks (X):</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={2000}
+                  className="input smallInput customLimitInput"
+                  placeholder="e.g. 12"
+                  value={limitEnabled ? customCountStr : ''}
+                  onFocus={() => {
+                    if (!limitEnabled) setLimitEnabled(true)
+                  }}
+                  onChange={(e) => handleCustomCountChange(e.target.value)}
+                  aria-label="Custom maximum tracks X"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
         {(validationError || error) && (
           <div className="errorBox" role="alert">
             {validationError || error}
@@ -270,26 +402,30 @@ export function SourceDialogView({
 
         <div className="dialogFooter">
           <div className="dialogSummaryText">
-            {sourceMode === 'liked' && (
-              <>
-                Ready to analyze: <strong>Your Liked Songs (Default)</strong>
-              </>
-            )}
-            {sourceMode === 'playlist' && (
-              <>
-                Ready to analyze:{' '}
-                <strong>
-                  {parsedPlaylistId
+            <div>
+              Mode:{' '}
+              <strong>
+                {buildMode === 'auto' ? '⚡ Automatic' : '🎛️ Manual'}
+              </strong>{' '}
+              • Source:{' '}
+              <strong>
+                {sourceMode === 'liked' && 'Your Liked Songs (Default)'}
+                {sourceMode === 'playlist' &&
+                  (parsedPlaylistId
                     ? `Public Playlist (${parsedPlaylistId.slice(0, 8)}…)`
-                    : 'Public Playlist (paste URL above)'}
+                    : 'Public Playlist (paste URL above)')}
+                {sourceMode === 'both' && 'Liked Songs + Public Playlist'}
+              </strong>
+            </div>
+            {buildMode === 'auto' && (
+              <div className="mutedSmall" style={{ marginTop: 2 }}>
+                Target:{' '}
+                <strong>
+                  {limitEnabled && effectiveMaxTracks
+                    ? `Best subset of up to ${effectiveMaxTracks} tracks`
+                    : 'Arrange entire loaded crate'}
                 </strong>
-              </>
-            )}
-            {sourceMode === 'both' && (
-              <>
-                Ready to analyze:{' '}
-                <strong>Liked Songs + Public Playlist</strong>
-              </>
+              </div>
             )}
           </div>
 
@@ -300,11 +436,15 @@ export function SourceDialogView({
                 className="button demoBtn"
                 onClick={() => validateAndSubmit(true)}
               >
-                ⚡ Instant Load (Skip Animation)
+                {buildMode === 'auto'
+                  ? '⚡ Instant Sequence (Skip Animation)'
+                  : '⚡ Instant Load (Skip Animation)'}
               </button>
             )}
             <button type="submit" className="button spotifyBtn continueBtn">
-              Continue &amp; Run Track-by-Track Analysis →
+              {buildMode === 'auto'
+                ? 'Continue & Auto-Sequence Set →'
+                : 'Continue & Run Track-by-Track Analysis →'}
             </button>
           </div>
         </div>

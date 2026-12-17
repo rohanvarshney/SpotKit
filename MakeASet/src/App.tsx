@@ -8,12 +8,20 @@ import brandLogoUrl from './assets/logo-transparent.png'
 import { AnalysisView } from './components/AnalysisView'
 import { FinalTracklistView } from './components/FinalTracklistView'
 import { LoginView } from './components/LoginView'
+import { ModeToggle } from './components/ModeToggle'
+import { PlaylistResultView } from './components/PlaylistResultView'
+import { SequencingView } from './components/SequencingView'
 import { SetBuilderView } from './components/SetBuilderView'
 import { SourceDialogView } from './components/SourceDialogView'
 import {
   camelotToPitchAndMode,
   rankRemainingTracksByCohesion,
 } from './lib/camelotEngine'
+import {
+  evaluateTrackSequence,
+  findBestInsertionPosition,
+  sequencePlaylist,
+} from './lib/djSequencer'
 import {
   InsufficientScopeError,
   createSpotifyPlaylistFromSet,
@@ -33,8 +41,13 @@ import type {
   AnalysisProgress,
   AnalyzedCrate,
   AnalyzedTrack,
+  BuildMode,
   CamelotCode,
   CreatedPlaylistResult,
+  NarrationLogEntry,
+  SequenceStageId,
+  SequencerResult,
+  SequencingProgress,
   SourceMode,
 } from './types/spotify'
 
@@ -42,10 +55,12 @@ type AppScreen =
   | 'login'
   | 'source_dialog'
   | 'analyzing'
+  | 'sequencing'
   | 'builder'
   | 'summary'
+  | 'result'
 
-const INITIAL_PROGRESS: AnalysisProgress = {
+const INITIAL_ANALYSIS_PROGRESS: AnalysisProgress = {
   stage: 'sources',
   stageLabel: 'Loading Your Selected Crate',
   detail: 'Preparing track-by-track analysis…',
@@ -57,6 +72,25 @@ const INITIAL_PROGRESS: AnalysisProgress = {
   estimatedCount: 0,
   recentLogs: [],
   percent: 4,
+}
+
+const INITIAL_SEQUENCING_PROGRESS: SequencingProgress = {
+  stage: 'sources',
+  stageLabel: 'Loading Your Selected Playlist',
+  detail: 'Preparing song key & BPM analysis…',
+  tracksFetched: 0,
+  tracksTotal: 0,
+  tracksAnalyzed: 0,
+  branchesExplored: 0,
+  currentCohesion: 0,
+  narrationLogs: [],
+  percent: 4,
+}
+
+function getInitialBuildMode(): BuildMode {
+  if (typeof window === 'undefined') return 'auto'
+  const mode = new URLSearchParams(window.location.search).get('mode')
+  return mode === 'manual' ? 'manual' : 'auto'
 }
 
 function isSpotifyAuthOrAllowlistError(message: string): boolean {
@@ -83,16 +117,34 @@ function clearDemoQueryParam(): void {
 export function App() {
   const [screen, setScreen] = useState<AppScreen>('login')
   const [isDemo, setIsDemo] = useState<boolean>(false)
+  const [buildMode, setBuildMode] = useState<BuildMode>(getInitialBuildMode)
   const [sourceMode, setSourceMode] = useState<SourceMode>('liked')
   const [playlistUrl, setPlaylistUrl] = useState<string>('')
+  const [maxTracks, setMaxTracks] = useState<number | null>(null)
+  const [preferredOpenerId, setPreferredOpenerId] = useState<string | null>(
+    null,
+  )
   const [crate, setCrate] = useState<AnalyzedCrate | null>(null)
   const [setTracks, setSetTracks] = useState<AnalyzedTrack[]>([])
-  const [progress, setProgress] = useState<AnalysisProgress>(INITIAL_PROGRESS)
+  const [sequencerResult, setSequencerResult] =
+    useState<SequencerResult | null>(null)
+  const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress>(
+    INITIAL_ANALYSIS_PROGRESS,
+  )
+  const [sequencingProgress, setSequencingProgress] =
+    useState<SequencingProgress>(INITIAL_SEQUENCING_PROGRESS)
   const [error, setError] = useState<string | null>(null)
   const [needsWriteReauth, setNeedsWriteReauth] = useState<boolean>(false)
 
-  const demoTimerRef = useRef<number | null>(null)
-  const analysisRunRef = useRef<number>(0)
+  const activeTimerRef = useRef<number | null>(null)
+  const runIdRef = useRef<number>(0)
+
+  const clearActiveTimer = () => {
+    if (activeTimerRef.current !== null) {
+      window.clearInterval(activeTimerRef.current)
+      activeTimerRef.current = null
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -112,14 +164,50 @@ export function App() {
           const trackById = new Map(
             pending.crate.tracks.map((t) => [t.id, t]),
           )
-          const restoredSet = pending.setTrackIds
+          const restoredBuildMode: BuildMode = pending.buildMode ?? 'manual'
+          const restoredSet = (pending.setTrackIds ?? [])
             .map((id) => trackById.get(id))
             .filter((t): t is AnalyzedTrack => Boolean(t))
+
           setCrate(pending.crate)
+          setBuildMode(restoredBuildMode)
           setSetTracks(restoredSet)
+          setMaxTracks(pending.maxTracks ?? null)
+          setPreferredOpenerId(pending.preferredOpenerId ?? null)
           setIsDemo(pending.crate.isDemo)
           setSourceMode(pending.crate.sourceMode)
           setNeedsWriteReauth(!hasPlaylistWriteScope())
+
+          if (restoredBuildMode === 'auto') {
+            const restoredOrdered = (pending.orderedTrackIds ?? [])
+              .map((id) => trackById.get(id))
+              .filter((t): t is AnalyzedTrack => Boolean(t))
+
+            const fallbackResult = sequencePlaylist(pending.crate.tracks, {
+              maxTracks: pending.maxTracks ?? null,
+              preferredOpenerId: pending.preferredOpenerId ?? null,
+            })
+
+            const evaluated =
+              restoredOrdered.length > 0
+                ? evaluateTrackSequence(restoredOrdered, pending.crate.tracks)
+                : fallbackResult
+
+            setSequencerResult({
+              ...evaluated,
+              baselineCohesion: fallbackResult.baselineCohesion,
+              branchesExplored: fallbackResult.branchesExplored,
+              backtracksCount: fallbackResult.backtracksCount,
+              iterativeImprovements: fallbackResult.iterativeImprovements,
+              narrationLogs:
+                pending.narrationLogs?.length > 0
+                  ? pending.narrationLogs
+                  : fallbackResult.narrationLogs,
+            })
+            setScreen('result')
+            return
+          }
+
           setScreen(
             pending.returnToSummary && restoredSet.length > 0
               ? 'summary'
@@ -148,7 +236,7 @@ export function App() {
     void initAuth()
     return () => {
       cancelled = true
-      if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
+      clearActiveTimer()
     }
   }, [])
 
@@ -162,28 +250,35 @@ export function App() {
   }
 
   const handleStartDemo = () => {
-    if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
+    clearActiveTimer()
+    runIdRef.current += 1
     setError(null)
     setIsDemo(true)
     setSourceMode('liked')
     setPlaylistUrl('')
+    setMaxTracks(null)
+    setPreferredOpenerId(null)
     setCrate(null)
     setSetTracks([])
+    setSequencerResult(null)
     setNeedsWriteReauth(false)
     setScreen('source_dialog')
   }
 
-  const runDemoAnalysis = (
+  const runManualDemoAnalysis = (
     chosenMode: SourceMode,
     chosenUrl: string,
     skipAnimation = false,
   ) => {
-    if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
+    clearActiveTimer()
+    const runId = runIdRef.current + 1
+    runIdRef.current = runId
     const demoCrate = buildDemoCrate(chosenMode, chosenUrl)
 
     if (skipAnimation) {
       setCrate(demoCrate)
       setSetTracks([])
+      setSequencerResult(null)
       setScreen('builder')
       return
     }
@@ -283,34 +378,264 @@ export function App() {
       },
     ]
 
-    setProgress(steps[0])
+    setAnalysisProgress(steps[0])
     setScreen('analyzing')
 
     let stepIdx = 0
-    demoTimerRef.current = window.setInterval(() => {
+    activeTimerRef.current = window.setInterval(() => {
+      if (runIdRef.current !== runId) {
+        clearActiveTimer()
+        return
+      }
       stepIdx += 1
       if (stepIdx < steps.length) {
-        setProgress(steps[stepIdx])
+        setAnalysisProgress(steps[stepIdx])
       } else {
-        if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
+        clearActiveTimer()
         setCrate(demoCrate)
         setSetTracks([])
+        setSequencerResult(null)
         setScreen('builder')
       }
     }, 360)
   }
 
+  const playNarratedSequencing = (options: {
+    analyzedCrate: AnalyzedCrate
+    seqResult: SequencerResult
+    chosenMaxTracks: number | null
+    chosenOpenerId: string | null
+    includeImportStages: boolean
+    runId: number
+  }) => {
+    clearActiveTimer()
+    const {
+      analyzedCrate,
+      seqResult,
+      chosenMaxTracks,
+      chosenOpenerId,
+      includeImportStages,
+      runId,
+    } = options
+    const total = analyzedCrate.tracks.length
+    const t0 = analyzedCrate.tracks[0]
+    const t1 = analyzedCrate.tracks[Math.min(1, total - 1)]
+    const tLast = analyzedCrate.tracks[total - 1]
+
+    const frames: SequencingProgress[] = []
+
+    if (includeImportStages) {
+      frames.push({
+        stage: 'sources',
+        stageLabel: 'Importing Demo Crate',
+        detail:
+          analyzedCrate.sourceMode === 'liked'
+            ? `Loaded ${total} Liked Songs from SpotKit Demo DJ…`
+            : analyzedCrate.sourceMode === 'playlist'
+              ? `Loaded ${total} tracks from "${analyzedCrate.playlistMeta?.name ?? 'Public Playlist'}"…`
+              : `Merged ${total} unique tracks across Liked Songs & "${analyzedCrate.playlistMeta?.name ?? 'Playlist'}"…`,
+        tracksFetched: total,
+        tracksTotal: total,
+        tracksAnalyzed: 0,
+        branchesExplored: 0,
+        currentCohesion: 0,
+        narrationLogs: [],
+        percent: 14,
+      })
+
+      frames.push({
+        stage: 'audio_features',
+        stageLabel: 'Scanning Audio Features & Tempo',
+        detail: `Resolving BPM & key signatures across ${total} tracks…`,
+        tracksFetched: total,
+        tracksTotal: total,
+        tracksAnalyzed: Math.round(total * 0.45),
+        branchesExplored: 0,
+        currentCohesion: 0,
+        narrationLogs: t0
+          ? [
+              {
+                id: 'pre_1',
+                step: 0,
+                phase: 'scan',
+                badge: 'AUDIO',
+                message: `Scanned "${t0.name}" → ${t0.camelot} (${t0.musicalKey}) • ${t0.bpm} BPM`,
+              },
+              ...(t1 && t1.id !== t0.id
+                ? [
+                    {
+                      id: 'pre_2',
+                      step: 0,
+                      phase: 'scan' as const,
+                      badge: 'AUDIO',
+                      message: `Scanned "${t1.name}" → ${t1.camelot} (${t1.musicalKey}) • ${t1.bpm} BPM`,
+                    },
+                  ]
+                : []),
+            ]
+          : [],
+        percent: 30,
+      })
+
+      frames.push({
+        stage: 'camelot_mapping',
+        stageLabel: 'Mapping Song Keys Across Playlist',
+        detail: `All ${total} tracks mapped (${tLast ? `through "${tLast.name}"` : 'complete'}) — starting harmonic census…`,
+        tracksFetched: total,
+        tracksTotal: total,
+        tracksAnalyzed: total,
+        branchesExplored: 0,
+        currentCohesion: 0,
+        narrationLogs: seqResult.narrationLogs.slice(0, 1),
+        percent: 46,
+      })
+    }
+
+    const totalLogs = seqResult.narrationLogs.length
+    const startIdx = includeImportStages ? 1 : 0
+
+    for (let i = startIdx; i < totalLogs; i += 1) {
+      const entry = seqResult.narrationLogs[i]
+      const ratio = totalLogs > 1 ? (i + 1) / totalLogs : 1
+      const stage: SequenceStageId =
+        entry.phase === 'scan' || entry.phase === 'cluster'
+          ? 'camelot_mapping'
+          : entry.phase === 'recursive' || entry.phase === 'backtrack'
+            ? 'recursive_search'
+            : entry.phase === 'iterate'
+              ? 'iterative_refine'
+              : 'ready'
+
+      const stageLabel =
+        stage === 'camelot_mapping'
+          ? 'Full-Crate Song Key & BPM Census'
+          : stage === 'recursive_search'
+            ? 'Recursive Lookahead & Backtracking'
+            : stage === 'iterative_refine'
+              ? 'Iterative 2-Opt & Transition Polish'
+              : 'Optimal DJ Sequence Locked'
+
+      const basePct = includeImportStages ? 50 : 82
+      const pct = Math.min(
+        100,
+        Math.round(basePct + ratio * (100 - basePct)),
+      )
+
+      const estBranches =
+        stage === 'camelot_mapping'
+          ? 0
+          : Math.round(seqResult.branchesExplored * Math.min(1, ratio * 1.1))
+
+      const liveCohesion =
+        stage === 'ready'
+          ? seqResult.avgCohesion
+          : stage === 'iterative_refine'
+            ? seqResult.avgCohesion
+            : seqResult.baselineCohesion > 0
+              ? Math.min(
+                  seqResult.avgCohesion,
+                  Math.round(
+                    seqResult.baselineCohesion +
+                      (seqResult.avgCohesion - seqResult.baselineCohesion) *
+                        ratio,
+                  ),
+                )
+              : seqResult.avgCohesion
+
+      frames.push({
+        stage,
+        stageLabel,
+        detail: entry.message,
+        tracksFetched: total,
+        tracksTotal: total,
+        tracksAnalyzed: total,
+        branchesExplored: estBranches,
+        currentCohesion: liveCohesion,
+        narrationLogs: seqResult.narrationLogs.slice(0, i + 1),
+        percent: pct,
+      })
+    }
+
+    if (frames.length === 0) {
+      setCrate(analyzedCrate)
+      setSequencerResult(seqResult)
+      setMaxTracks(chosenMaxTracks)
+      setPreferredOpenerId(chosenOpenerId)
+      setScreen('result')
+      return
+    }
+
+    setSequencingProgress(frames[0])
+    setScreen('sequencing')
+
+    let frameIdx = 0
+    const intervalMs = frames.length > 16 ? 260 : 340
+
+    activeTimerRef.current = window.setInterval(() => {
+      if (runIdRef.current !== runId) {
+        clearActiveTimer()
+        return
+      }
+      frameIdx += 1
+      if (frameIdx < frames.length) {
+        setSequencingProgress(frames[frameIdx])
+      } else {
+        clearActiveTimer()
+        setCrate(analyzedCrate)
+        setSequencerResult(seqResult)
+        setMaxTracks(chosenMaxTracks)
+        setPreferredOpenerId(chosenOpenerId)
+        setScreen('result')
+      }
+    }, intervalMs)
+  }
+
   const handleContinueFromSourceDialog = async (
     chosenMode: SourceMode,
     chosenUrl: string,
+    chosenBuildMode: BuildMode,
+    chosenMaxTracks: number | null,
     skipAnimation = false,
   ) => {
+    clearActiveTimer()
     setError(null)
     setSourceMode(chosenMode)
     setPlaylistUrl(chosenUrl)
+    setBuildMode(chosenBuildMode)
+    setMaxTracks(chosenMaxTracks)
+    setPreferredOpenerId(null)
+    setSetTracks([])
+    setSequencerResult(null)
+
+    const runId = runIdRef.current + 1
+    runIdRef.current = runId
 
     if (isDemo) {
-      runDemoAnalysis(chosenMode, chosenUrl, skipAnimation)
+      if (chosenBuildMode === 'manual') {
+        runManualDemoAnalysis(chosenMode, chosenUrl, skipAnimation)
+        return
+      }
+
+      const demoCrate = buildDemoCrate(chosenMode, chosenUrl)
+      const seqResult = sequencePlaylist(demoCrate.tracks, {
+        maxTracks: chosenMaxTracks,
+      })
+
+      if (skipAnimation) {
+        setCrate(demoCrate)
+        setSequencerResult(seqResult)
+        setScreen('result')
+        return
+      }
+
+      playNarratedSequencing({
+        analyzedCrate: demoCrate,
+        seqResult,
+        chosenMaxTracks,
+        chosenOpenerId: null,
+        includeImportStages: true,
+        runId,
+      })
       return
     }
 
@@ -323,11 +648,43 @@ export function App() {
     }
 
     setNeedsWriteReauth(!hasPlaylistWriteScope())
-    const runId = analysisRunRef.current + 1
-    analysisRunRef.current = runId
 
-    setProgress(INITIAL_PROGRESS)
-    setScreen('analyzing')
+    if (chosenBuildMode === 'manual') {
+      setAnalysisProgress(INITIAL_ANALYSIS_PROGRESS)
+      setScreen('analyzing')
+
+      try {
+        const analyzedCrate = await fetchAndAnalyzeCrate({
+          accessToken: token,
+          sourceMode: chosenMode,
+          playlistUrl: chosenUrl,
+          onProgress: (p) => {
+            if (runIdRef.current === runId) {
+              setAnalysisProgress(p)
+            }
+          },
+        })
+
+        if (runIdRef.current !== runId) return
+        setCrate(analyzedCrate)
+        setScreen('builder')
+      } catch (err) {
+        if (runIdRef.current !== runId) return
+        const msg = err instanceof Error ? err.message : String(err)
+        if (isSpotifyAuthOrAllowlistError(msg)) {
+          clearSpotifySession()
+          setError(msg)
+          setScreen('login')
+        } else {
+          setError(msg)
+          setScreen('source_dialog')
+        }
+      }
+      return
+    }
+
+    setSequencingProgress(INITIAL_SEQUENCING_PROGRESS)
+    setScreen('sequencing')
 
     try {
       const analyzedCrate = await fetchAndAnalyzeCrate({
@@ -335,18 +692,62 @@ export function App() {
         sourceMode: chosenMode,
         playlistUrl: chosenUrl,
         onProgress: (p) => {
-          if (analysisRunRef.current === runId) {
-            setProgress(p)
-          }
+          if (runIdRef.current !== runId) return
+          const mappedStage: SequenceStageId =
+            p.stage === 'sources'
+              ? 'sources'
+              : p.stage === 'audio_features' || p.stage === 'fallback_lookup'
+                ? 'audio_features'
+                : 'camelot_mapping'
+
+          const scanLogs: NarrationLogEntry[] = [...p.recentLogs]
+            .reverse()
+            .map((msg, i) => ({
+              id: `fetch_log_${i}`,
+              step: i + 1,
+              phase: 'scan',
+              badge: 'SCAN',
+              message: msg,
+            }))
+
+          setSequencingProgress({
+            stage: mappedStage,
+            stageLabel: p.stageLabel,
+            detail: p.detail,
+            tracksFetched: p.tracksFetched,
+            tracksTotal: p.tracksTotal,
+            tracksAnalyzed: p.tracksAnalyzed,
+            branchesExplored: 0,
+            currentCohesion: 0,
+            narrationLogs: scanLogs,
+            percent: p.percent,
+          })
         },
       })
 
-      if (analysisRunRef.current !== runId) return
-      setCrate(analyzedCrate)
-      setSetTracks([])
-      setScreen('builder')
+      if (runIdRef.current !== runId) return
+
+      const seqResult = sequencePlaylist(analyzedCrate.tracks, {
+        maxTracks: chosenMaxTracks,
+      })
+
+      if (skipAnimation) {
+        setCrate(analyzedCrate)
+        setSequencerResult(seqResult)
+        setScreen('result')
+        return
+      }
+
+      playNarratedSequencing({
+        analyzedCrate,
+        seqResult,
+        chosenMaxTracks,
+        chosenOpenerId: null,
+        includeImportStages: false,
+        runId,
+      })
     } catch (err) {
-      if (analysisRunRef.current !== runId) return
+      if (runIdRef.current !== runId) return
       const msg = err instanceof Error ? err.message : String(err)
       if (isSpotifyAuthOrAllowlistError(msg)) {
         clearSpotifySession()
@@ -359,10 +760,38 @@ export function App() {
     }
   }
 
-  const handleCancelAnalysis = () => {
-    analysisRunRef.current += 1
-    if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
+  const handleCancelProgress = () => {
+    runIdRef.current += 1
+    clearActiveTimer()
     setScreen('source_dialog')
+  }
+
+  const handleSwitchBuildMode = (nextMode: BuildMode) => {
+    clearActiveTimer()
+    if (nextMode === 'manual') {
+      setBuildMode('manual')
+      if (crate) {
+        setScreen('builder')
+      }
+      return
+    }
+
+    setBuildMode('auto')
+    if (!crate) return
+
+    if (sequencerResult) {
+      setScreen('result')
+      return
+    }
+
+    const openerHint = preferredOpenerId ?? setTracks[0]?.id ?? null
+    const nextResult = sequencePlaylist(crate.tracks, {
+      maxTracks,
+      preferredOpenerId: openerHint,
+    })
+    setPreferredOpenerId(openerHint)
+    setSequencerResult(nextResult)
+    setScreen('result')
   }
 
   const handleSelectTrack = (track: AnalyzedTrack) => {
@@ -395,7 +824,7 @@ export function App() {
   const handleReplayDemoAnalysis = () => {
     if (!crate?.isDemo) return
     setSetTracks([])
-    runDemoAnalysis(sourceMode, playlistUrl, false)
+    runManualDemoAnalysis(sourceMode, playlistUrl, false)
   }
 
   const handleSwitchDemoSource = (
@@ -403,13 +832,42 @@ export function App() {
     nextPlaylistUrl: string,
     replayAnimation: boolean,
   ) => {
-    if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
-    analysisRunRef.current += 1
+    clearActiveTimer()
+    const runId = runIdRef.current + 1
+    runIdRef.current = runId
     setError(null)
     setIsDemo(true)
     setSourceMode(nextMode)
     setPlaylistUrl(nextPlaylistUrl)
-    runDemoAnalysis(nextMode, nextPlaylistUrl, !replayAnimation)
+    setPreferredOpenerId(null)
+    setSetTracks([])
+    setSequencerResult(null)
+
+    if (buildMode === 'manual') {
+      runManualDemoAnalysis(nextMode, nextPlaylistUrl, !replayAnimation)
+      return
+    }
+
+    const demoCrate = buildDemoCrate(nextMode, nextPlaylistUrl)
+    const seqResult = sequencePlaylist(demoCrate.tracks, {
+      maxTracks,
+    })
+
+    if (!replayAnimation) {
+      setCrate(demoCrate)
+      setSequencerResult(seqResult)
+      setScreen('result')
+      return
+    }
+
+    playNarratedSequencing({
+      analyzedCrate: demoCrate,
+      seqResult,
+      chosenMaxTracks: maxTracks,
+      chosenOpenerId: null,
+      includeImportStages: true,
+      runId,
+    })
   }
 
   const handleRevertLast = () => {
@@ -422,6 +880,102 @@ export function App() {
 
   const handleResetSet = () => {
     setSetTracks([])
+  }
+
+  const handleReplayNarration = () => {
+    if (!crate) return
+    const runId = runIdRef.current + 1
+    runIdRef.current = runId
+    const freshResult = sequencePlaylist(crate.tracks, {
+      maxTracks,
+      preferredOpenerId,
+    })
+    playNarratedSequencing({
+      analyzedCrate: crate,
+      seqResult: freshResult,
+      chosenMaxTracks: maxTracks,
+      chosenOpenerId: preferredOpenerId,
+      includeImportStages: crate.isDemo,
+      runId,
+    })
+  }
+
+  const handleRerunSequencer = (
+    nextMaxTracks: number | null,
+    nextPreferredOpenerId: string | null,
+  ) => {
+    if (!crate) return
+    setMaxTracks(nextMaxTracks)
+    setPreferredOpenerId(nextPreferredOpenerId)
+    const nextResult = sequencePlaylist(crate.tracks, {
+      maxTracks: nextMaxTracks,
+      preferredOpenerId: nextPreferredOpenerId,
+    })
+    setSequencerResult(nextResult)
+  }
+
+  const handleMoveTrack = (fromIndex: number, toIndex: number) => {
+    if (!crate || !sequencerResult) return
+    const list = [...sequencerResult.orderedTracks]
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length ||
+      fromIndex === toIndex
+    ) {
+      return
+    }
+    const [moved] = list.splice(fromIndex, 1)
+    list.splice(toIndex, 0, moved)
+    const evaluated = evaluateTrackSequence(list, crate.tracks)
+    setSequencerResult({
+      ...sequencerResult,
+      ...evaluated,
+    })
+  }
+
+  const handleRemoveTrack = (trackId: string) => {
+    if (!crate || !sequencerResult || sequencerResult.orderedTracks.length <= 1) {
+      return
+    }
+    const nextOrdered = sequencerResult.orderedTracks.filter(
+      (t) => t.id !== trackId,
+    )
+    const evaluated = evaluateTrackSequence(nextOrdered, crate.tracks)
+    setSequencerResult({
+      ...sequencerResult,
+      ...evaluated,
+    })
+  }
+
+  const handleInsertTrackAtBestSpot = (track: AnalyzedTrack) => {
+    if (!crate || !sequencerResult) return
+    if (sequencerResult.orderedTracks.some((t) => t.id === track.id)) return
+
+    const bestSlot = findBestInsertionPosition(
+      track,
+      sequencerResult.orderedTracks,
+    )
+    const nextOrdered = [...sequencerResult.orderedTracks]
+    nextOrdered.splice(bestSlot.index, 0, track)
+
+    const evaluated = evaluateTrackSequence(nextOrdered, crate.tracks)
+    const nextLog: NarrationLogEntry = {
+      id: `manual_insert_${Date.now().toString(36)}`,
+      step: sequencerResult.narrationLogs.length + 1,
+      phase: 'iterate',
+      badge: 'INSERT',
+      message: `Inserted "${track.name}" (${track.camelot} • ${track.bpm} BPM) from crate pool at slot #${bestSlot.index + 1}.`,
+      detail: `Selected optimal bridge position based on adjacent song key & BPM cohesion.`,
+      scoreImpact: `${evaluated.avgCohesion}% avg`,
+    }
+
+    setSequencerResult({
+      ...sequencerResult,
+      ...evaluated,
+      narrationLogs: [...sequencerResult.narrationLogs, nextLog],
+    })
   }
 
   const handleUpdateTrackMeta = (
@@ -442,23 +996,38 @@ export function App() {
           }
         : t
 
-    setCrate((prev) =>
-      prev
-        ? {
-            ...prev,
-            tracks: prev.tracks.map(patchTrack),
-          }
-        : prev,
-    )
+    const nextCrateTracks = crate ? crate.tracks.map(patchTrack) : null
+    if (crate && nextCrateTracks) {
+      setCrate({
+        ...crate,
+        tracks: nextCrateTracks,
+      })
+    }
     setSetTracks((prev) => prev.map(patchTrack))
+
+    if (sequencerResult && nextCrateTracks) {
+      const nextOrdered = sequencerResult.orderedTracks.map(patchTrack)
+      const evaluated = evaluateTrackSequence(nextOrdered, nextCrateTracks)
+      setSequencerResult({
+        ...sequencerResult,
+        ...evaluated,
+      })
+    }
   }
 
   const handleAuthorizeWriteScope = async () => {
     if (!crate) return
     savePendingSetState({
       crate,
+      buildMode,
       setTrackIds: setTracks.map((t) => t.id),
       returnToSummary: screen === 'summary',
+      maxTracks,
+      preferredOpenerId,
+      orderedTrackIds: sequencerResult
+        ? sequencerResult.orderedTracks.map((t) => t.id)
+        : [],
+      narrationLogs: sequencerResult ? sequencerResult.narrationLogs : [],
     })
     await startSpotifyLogin({ forceDialog: true })
   }
@@ -468,12 +1037,17 @@ export function App() {
     description: string
     isPublic: boolean
   }): Promise<CreatedPlaylistResult> => {
+    const tracksToSave =
+      screen === 'result'
+        ? (sequencerResult?.orderedTracks ?? [])
+        : setTracks
+
     if (isDemo || crate?.isDemo) {
       return {
         id: `demo_${Date.now().toString(36)}`,
         name: options.name.trim() || 'MakeASet Demo Mix',
         externalUrl: 'https://open.spotify.com/',
-        trackCount: setTracks.length,
+        trackCount: tracksToSave.length,
         isPublic: options.isPublic,
         isDemo: true,
       }
@@ -492,7 +1066,7 @@ export function App() {
         name: options.name,
         description: options.description,
         isPublic: options.isPublic,
-        tracks: setTracks,
+        tracks: tracksToSave,
       })
     } catch (err) {
       if (err instanceof InsufficientScopeError) {
@@ -506,12 +1080,14 @@ export function App() {
   }
 
   const handleExitToLogin = async () => {
-    if (demoTimerRef.current) window.clearInterval(demoTimerRef.current)
+    runIdRef.current += 1
+    clearActiveTimer()
     if (isDemo || crate?.isDemo) {
       // Leaving the demo should never sign a connected user out.
       clearDemoQueryParam()
       setCrate(null)
       setSetTracks([])
+      setSequencerResult(null)
       setIsDemo(false)
       setError(null)
       setSourceMode('liked')
@@ -524,10 +1100,15 @@ export function App() {
     clearSpotifySession()
     setCrate(null)
     setSetTracks([])
+    setSequencerResult(null)
     setIsDemo(false)
     setError(null)
     setScreen('login')
   }
+
+  const showWorkspaceModeBar =
+    crate !== null &&
+    (screen === 'builder' || screen === 'summary' || screen === 'result')
 
   return (
     <div className="appShell">
@@ -539,7 +1120,7 @@ export function App() {
                 <span className="brandAccent">SpotKit</span> / MakeASet
               </div>
               <div className="brandSubtitle">
-                Track-by-track harmonic &amp; BPM cohesion set builder
+                Automatic &amp; manual harmonic + BPM DJ set builder
               </div>
             </div>
             <div
@@ -595,9 +1176,17 @@ export function App() {
             isDemo={isDemo}
             initialSourceMode={sourceMode}
             initialPlaylistUrl={playlistUrl}
+            initialBuildMode={buildMode}
+            initialMaxTracks={maxTracks}
             error={error}
-            onContinue={(mode, url, skipAnim) =>
-              void handleContinueFromSourceDialog(mode, url, skipAnim)
+            onContinue={(mode, url, chosenBuildMode, chosenMax, skipAnim) =>
+              void handleContinueFromSourceDialog(
+                mode,
+                url,
+                chosenBuildMode,
+                chosenMax,
+                skipAnim,
+              )
             }
             onSwitchAccount={() => void handleLoginClick(true)}
             onBackToHome={() => void handleExitToLogin()}
@@ -606,7 +1195,36 @@ export function App() {
         )}
 
         {screen === 'analyzing' && (
-          <AnalysisView progress={progress} onCancel={handleCancelAnalysis} />
+          <AnalysisView
+            progress={analysisProgress}
+            onCancel={handleCancelProgress}
+          />
+        )}
+
+        {screen === 'sequencing' && (
+          <SequencingView
+            progress={sequencingProgress}
+            maxTracks={maxTracks}
+            onCancel={handleCancelProgress}
+          />
+        )}
+
+        {showWorkspaceModeBar && (
+          <div className="card modeSwitcherBar">
+            <div className="modeSwitcherLeft">
+              <span className="modeSwitcherLabel">Set Mode</span>
+              <ModeToggle
+                mode={buildMode}
+                onChange={handleSwitchBuildMode}
+                variant="compact"
+              />
+            </div>
+            <span className="mutedSmall">
+              {buildMode === 'auto'
+                ? 'Auto-sequenced from your analyzed crate • switch to Manual anytime'
+                : 'Manual track-by-track mode • switch to Automatic anytime without re-scanning'}
+            </span>
+          </div>
         )}
 
         {screen === 'builder' && crate && (
@@ -648,6 +1266,33 @@ export function App() {
               crate.isDemo ? () => void handleLoginClick(false) : undefined
             }
             needsWriteReauth={needsWriteReauth}
+          />
+        )}
+
+        {screen === 'result' && crate && sequencerResult && (
+          <PlaylistResultView
+            crate={crate}
+            result={sequencerResult}
+            maxTracks={maxTracks}
+            preferredOpenerId={preferredOpenerId}
+            currentPlaylistUrl={playlistUrl}
+            needsWriteReauth={needsWriteReauth}
+            onRerunSequencer={handleRerunSequencer}
+            onReplayNarration={handleReplayNarration}
+            onSwitchDemoSource={
+              crate.isDemo ? handleSwitchDemoSource : undefined
+            }
+            onMoveTrack={handleMoveTrack}
+            onRemoveTrack={handleRemoveTrack}
+            onInsertTrackAtBestSpot={handleInsertTrackAtBestSpot}
+            onUpdateTrackMeta={handleUpdateTrackMeta}
+            onCreatePlaylist={handleCreatePlaylist}
+            onAuthorizeWriteScope={() => void handleAuthorizeWriteScope()}
+            onConnectRealSpotify={
+              crate.isDemo ? () => void handleLoginClick(false) : undefined
+            }
+            onChangeSources={() => setScreen('source_dialog')}
+            onBackToLogin={() => void handleExitToLogin()}
           />
         )}
       </main>

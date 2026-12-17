@@ -590,7 +590,8 @@
   color: rgba(255, 255, 255, 0.62);
 }
 
-.playlistUrlBox {
+.playlistUrlBox,
+.subsetLimitBox {
   margin-top: 20px;
   padding: 16px;
   border-radius: 14px;
@@ -598,13 +599,134 @@
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
-.playlistUrlHeader {
+.playlistUrlHeader,
+.subsetLimitHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+.subsetControlsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.subsetChipsGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.customLimitField {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.customLimitInput {
+  width: 96px;
+}
+
+/* Mode Toggle (Cards + Compact Switcher Bar) */
+.modeToggleCardsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-top: 20px;
+}
+
+@media (max-width: 680px) {
+  .modeToggleCardsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.modeToggleCard {
+  text-align: left;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s ease;
+}
+
+.modeToggleCard:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.modeToggleCard.selected {
+  border-color: #1ed760;
+  background: rgba(30, 215, 96, 0.08);
+  box-shadow: 0 0 0 1px rgba(30, 215, 96, 0.35);
+}
+
+.modeSwitcherBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  margin-bottom: 18px;
+}
+
+.modeSwitcherLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.modeSwitcherLabel {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.modeToggleGroup {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 4px;
+}
+
+.modeToggleBtn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.modeToggleBtn:hover {
+  color: #fff;
+}
+
+.modeToggleBtn.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #e0f2fe;
 }
 
 .playlistUrlLabel {
@@ -802,6 +924,17 @@
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   margin-top: 18px;
+}
+
+.loadingCounters.fourCols {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .loadingCounters.fourCols {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .counterBox {
@@ -1653,6 +1786,25 @@
   font-size: 20px;
   font-weight: 850;
   color: #fff;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.statSubInline {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.statDeltaPill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(30, 215, 96, 0.16);
+  color: #4ade80;
 }
 
 .statLabel {
@@ -1864,4 +2016,380 @@
   color: rgba(255, 255, 255, 0.56);
   min-width: 38px;
   text-align: right;
+}
+
+/* Narrated Thought-Process Terminal & Result Logs */
+.narrationTerminal {
+  margin-top: 18px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.narrationTerminalHeader {
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.narrationScroll {
+  max-height: 290px;
+  overflow-y: auto;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.narrationResultList {
+  max-height: 360px;
+  overflow-y: auto;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.narrationEmpty {
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.narrationLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 12px;
+}
+
+.narrationLine.latest {
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.narrationStepNum {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+.phaseBadge {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.phaseBadge.phase-scan {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.phaseBadge.phase-cluster {
+  background: rgba(168, 85, 247, 0.18);
+  color: #d8b4fe;
+}
+
+.phaseBadge.phase-recursive {
+  background: rgba(30, 215, 96, 0.15);
+  color: #86efac;
+}
+
+.phaseBadge.phase-backtrack {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.phaseBadge.phase-iterate {
+  background: rgba(236, 72, 153, 0.18);
+  color: #f9a8d4;
+}
+
+.phaseBadge.phase-complete {
+  background: rgba(30, 215, 96, 0.24);
+  color: #4ade80;
+}
+
+.narrationTextCol {
+  flex: 1;
+  min-width: 0;
+}
+
+.narrationMsg {
+  color: rgba(255, 255, 255, 0.92);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.narrationDetail {
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.narrationImpact {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #7dd3fc;
+  flex-shrink: 0;
+}
+
+/* Interactive Algorithm Controls Bar */
+.controlsBarCard {
+  padding: 20px 24px;
+}
+
+.controlsBarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.controlsBarHeader h3,
+.overviewHeaderRow h3,
+.narrationPanelTop h3,
+.poolHeader h3 {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.controlsBarGrid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 820px) {
+  .controlsBarGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.controlGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.controlLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.controlLimitRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Camelot Wheel Overview Grid */
+.camelotOverviewCard {
+  padding: 20px 24px;
+}
+
+.overviewHeaderRow {
+  margin-bottom: 14px;
+}
+
+.camelotWheelGrid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 6px;
+}
+
+@media (max-width: 860px) {
+  .camelotWheelGrid {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .camelotWheelGrid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.camelotColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.camelotCell {
+  padding: 6px 4px;
+  border-radius: 9px;
+  text-align: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.camelotCell.inSet {
+  background: rgba(30, 215, 96, 0.14);
+  border-color: rgba(30, 215, 96, 0.42);
+}
+
+.camelotCell.inCrate {
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.camelotCell.empty {
+  opacity: 0.42;
+}
+
+.camCellCode {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.camCellCount {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+/* Narration Panel */
+.narrationPanelCard {
+  padding: 20px 24px;
+}
+
+.narrationPanelTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.logFilterTabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.sourceTagInline {
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.rowOrderControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.iconActionBtn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  color: rgba(255, 255, 255, 0.78);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.iconActionBtn:hover:not(:disabled) {
+  color: #fff;
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.iconActionBtn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.iconActionBtn.danger:hover:not(:disabled) {
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.5);
+}
+
+/* Unselected Crate Pool */
+.poolCard {
+  padding: 24px;
+}
+
+.poolHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.poolSearchInput {
+  max-width: 280px;
+}
+
+.poolList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.poolRow {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.poolLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.poolRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }

@@ -18,15 +18,15 @@ Because SpotKit runs as a static client-side suite on GitHub Pages and Demo Mode
 
 To solve this, `sync-demo-artwork.mjs` separates **offline discovery** (run once by a maintainer when the demo catalog changes) from **runtime delivery** (reading a static, sorted JSON map in [`../assets/demoArtworkManifest.json`](../assets/demoArtworkManifest.json) via [`../shared/demoArtwork.ts`](../shared/demoArtwork.ts)).
 
-### Scope Boundary (SpotKit Demo Mode: `TopAlbums`, `MakeASet`, and `DJMyPlaylist`)
+### Scope Boundary (SpotKit Demo Mode: `TopAlbums` and `MakeASet`)
 
 This artwork manifest is shared across SpotKit's album/track demo tools via [`../shared/demoArtwork.ts`](../shared/demoArtwork.ts) (`isDemo === true` only):
 
 - **Shared resolver (`shared/demoArtwork.ts`):** Reads [`../assets/demoArtworkManifest.json`](../assets/demoArtworkManifest.json), resolves each album's pinned HTTPS CDN URL alongside its deterministic `createCoverSvg()` fallback from [`../shared/demoCatalogCore.ts`](../shared/demoCatalogCore.ts), and exports `buildDemoAlbumImages()`, `resolveDemoAlbumArtwork()`, and `applyFallbackImageOnError()`.
 - **`TopAlbums` (`TopAlbums/src/mocks/demoData.ts`, `TopAlbums/src/lib/albumScorer.ts`, `TopAlbums/src/components/DashboardView.tsx`):** `buildDemoLibraryDataset()` populates `images[0]` with the pinned manifest URL (`width: 600` / `500`) and keeps the generated vinyl `createCoverSvg()` data URI at `images[1]` as a local fallback (`hydrateDemoAlbumById()` automatically inherits the same `images` array). All four cover `<img>` views (`tableThumb`, `gridAlbumCover`, `tierTileCover`, `customTierThumb`) attach `handleAlbumCoverError` (delegating to `applyFallbackImageOnError`) so offline browsers or broken URLs degrade smoothly to the SVG cover.
 - **Demo-only Canvas CORS handling (`TopAlbums/src/lib/shareImageExporter.ts`):** Apple (`mzstatic.com`) and Deezer/CAA redirects do not always send `Access-Control-Allow-Origin: *`, which would taint HTML5 `<canvas>` exports (`toBlob` / `toDataURL`). When `options.isDemo` is `true`, `loadAlbumCoverSafe()` routes known non-CORS demo CDNs (`mzstatic.com`, `coverartarchive.org`, `archive.org`, `dzcdn.net`) through `https://wsrv.nl/?url=...&w=600&h=600&fit=cover&output=png`, and falls back to `album.fallbackCoverUrl` if that fails.
-- **`MakeASet` & `DJMyPlaylist` (`shared/spotkitDemoCatalog.ts`, `MakeASet/`, `DJMyPlaylist/`):** `buildSharedDemoTracksForMode()` resolves each crate track's `albumArtUrl` from `assets/demoArtworkManifest.json` via `resolveDemoAlbumArtwork()` and attaches `fallbackAlbumArtUrl` for offline/error resilience. Track `<img>` surfaces (`SetBuilderView.tsx`, `FinalTracklistView.tsx`, and `PlaylistResultView.tsx`) attach `applyFallbackImageOnError`.
-- **Production Spotify data & `SESH` untouched:** Real Spotify sessions (`spotifyApi.ts` across `TopAlbums`, `MakeASet`, and `DJMyPlaylist`) only receive `https://i.scdn.co/...` URLs with no `data:image/` fallback, so `fallbackCoverUrl` / `fallbackAlbumArtUrl` remains `undefined` and `TopAlbums` `renderShareImageCanvas()` loads `album.coverUrl` directly without calling `wsrv.nl`. `SESH` has no album cover UI and does not use `SPOTKIT_DEMO_ALBUMS`, so it remains untouched.
+- **`MakeASet` (`shared/spotkitDemoCatalog.ts`, `MakeASet/`):** `buildSharedDemoTracksForMode()` resolves each crate track's `albumArtUrl` from `assets/demoArtworkManifest.json` via `resolveDemoAlbumArtwork()` and attaches `fallbackAlbumArtUrl` for offline/error resilience. Track `<img>` surfaces (`SetBuilderView.tsx`, `FinalTracklistView.tsx`, and `PlaylistResultView.tsx`) attach `applyFallbackImageOnError`.
+- **Production Spotify data & `SESH` untouched:** Real Spotify sessions (`spotifyApi.ts` across `TopAlbums` and `MakeASet`) only receive `https://i.scdn.co/...` URLs with no `data:image/` fallback, so `fallbackCoverUrl` / `fallbackAlbumArtUrl` remains `undefined` and `TopAlbums` `renderShareImageCanvas()` loads `album.coverUrl` directly without calling `wsrv.nl`. `SESH` has no album cover UI and does not use `SPOTKIT_DEMO_ALBUMS`, so it remains untouched.
 
 ---
 
@@ -131,7 +131,6 @@ node scripts/sync-demo-artwork.mjs --verify
 #    (type-checking the static JSON import via each tool's tsconfig.app.json).
 (cd TopAlbums && npm test && npm run build)
 (cd MakeASet && npm test && npm run build)
-(cd DJMyPlaylist && npm test && npm run build)
 ```
 
 ---
@@ -147,4 +146,4 @@ When adding new albums to `shared/` or fixing an edition mismatch surfaced by `-
    - Use `requireSubstrings` when multiple similarly named editions exist and a specific tag must appear (e.g., `["taylor's version"]` on `alb_1989_tv`).
 2. **Use `MANUAL_OVERRIDES` only as a last resort:**
    - If neither iTunes nor MusicBrainz/CAA returns the right cover cleanly, add `{ url, source, width, height, matchedArtist, matchedAlbum }` under `MANUAL_OVERRIDES[albumId]` (the script still runs `verifyImageUrl()` on it before saving).
-3. **Re-run `--only=<id>`, `--audit`, `--verify`, and the unit tests + builds for `TopAlbums`, `MakeASet`, and `DJMyPlaylist`** before committing changes to `scripts/sync-demo-artwork.mjs` and `assets/demoArtworkManifest.json`.
+3. **Re-run `--only=<id>`, `--audit`, `--verify`, and the unit tests + builds for `TopAlbums` and `MakeASet`** before committing changes to `scripts/sync-demo-artwork.mjs` and `assets/demoArtworkManifest.json`.

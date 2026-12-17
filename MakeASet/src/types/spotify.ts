@@ -211,3 +211,69 @@ export interface CreatedPlaylistResult {
   isPublic: boolean
   isDemo: boolean
 }
+
+export type BuildMode = 'auto' | 'manual'
+
+export type NarrationPhase =
+  | 'scan'
+  | 'cluster'
+  | 'recursive'
+  | 'backtrack'
+  | 'iterate'
+  | 'complete'
+
+export interface NarrationLogEntry {
+  id: string
+  step: number
+  phase: NarrationPhase
+  badge: string
+  message: string
+  detail?: string
+  scoreImpact?: string
+}
+
+export type SequenceStageId =
+  | 'sources'
+  | 'audio_features'
+  | 'camelot_mapping'
+  | 'recursive_search'
+  | 'iterative_refine'
+  | 'ready'
+
+export interface SequencingProgress {
+  stage: SequenceStageId
+  stageLabel: string
+  detail: string
+  tracksFetched: number
+  tracksTotal: number
+  tracksAnalyzed: number
+  branchesExplored: number
+  currentCohesion: number
+  narrationLogs: NarrationLogEntry[]
+  percent: number
+}
+
+export interface SequencerOptions {
+  maxTracks: number | null
+  preferredOpenerId?: string | null
+}
+
+export interface SequencerResult {
+  orderedTracks: AnalyzedTrack[]
+  unselectedTracks: AnalyzedTrack[]
+  transitions: CohesionBreakdown[]
+  avgCohesion: number
+  minCohesion: number
+  maxCohesion: number
+  baselineCohesion: number
+  branchesExplored: number
+  backtracksCount: number
+  iterativeImprovements: number
+  narrationLogs: NarrationLogEntry[]
+  camelotCounts: Record<CamelotCode, number>
+  bpmRange: {
+    min: number
+    max: number
+    median: number
+  }
+}

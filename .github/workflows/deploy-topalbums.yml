@@ -41,26 +41,19 @@ jobs:
           cd TopAlbums
           npm run build
 
-      - name: Build DJMyPlaylist
-        run: |
-          ln -sfn ../SESH/frontend/node_modules DJMyPlaylist/node_modules
-          cd DJMyPlaylist
-          npm run build
-
       - name: Build MakeASet
         run: |
           ln -sfn ../SESH/frontend/node_modules MakeASet/node_modules
           cd MakeASet
           npm run build
 
-      - name: Stage SpotKit Hub and all 4 tools
+      - name: Stage SpotKit Hub and all 3 tools
         run: |
-          mkdir -p _site/TopAlbums _site/SESH _site/DJMyPlaylist _site/MakeASet
+          mkdir -p _site/TopAlbums _site/SESH _site/MakeASet
           cp index.html LICENSE NOTICE _site/
           cp -R assets _site/assets
           cp -R TopAlbums/dist/* _site/TopAlbums/
           cp -R SESH/frontend/dist/* _site/SESH/
-          cp -R DJMyPlaylist/dist/* _site/DJMyPlaylist/
           cp -R MakeASet/dist/* _site/MakeASet/
           touch _site/.nojekyll
 

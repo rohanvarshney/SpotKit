@@ -116,17 +116,17 @@ export function PlaylistResultView({
 
   const defaultPlaylistName = useMemo(() => {
     if (crate.playlistMeta?.name) {
-      return `DJMyPlaylist • ${crate.playlistMeta.name}`
+      return `MakeASet • ${crate.playlistMeta.name}`
     }
     if (opener && closer && opener.id !== closer.id) {
-      return `DJMyPlaylist • ${opener.name} → ${closer.name}`
+      return `MakeASet • ${opener.name} → ${closer.name}`
     }
-    return opener ? `DJMyPlaylist • ${opener.name} Set` : 'DJMyPlaylist Mix'
+    return opener ? `MakeASet • ${opener.name} Set` : 'MakeASet Mix'
   }, [crate.playlistMeta?.name, opener, closer])
 
   const defaultPlaylistDescription = useMemo(
     () =>
-      `Auto-sequenced with SpotKit DJMyPlaylist • ${orderedTracks.length} tracks • ${result.avgCohesion}% avg song key & BPM cohesion${
+      `Auto-sequenced with SpotKit MakeASet • ${orderedTracks.length} tracks • ${result.avgCohesion}% avg song key & BPM cohesion${
         opener && closer ? ` • ${opener.bpm}→${closer.bpm} BPM` : ''
       }`,
     [orderedTracks.length, result.avgCohesion, opener, closer],
@@ -293,7 +293,7 @@ export function PlaylistResultView({
               {showEstimationNote && (
                 <span
                   className="metaPill subtleWarnPill"
-                  title="Spotify restricted /audio-features in Dev Mode for some tracks, so DJMyPlaylist used ReccoBeats lookup + deterministic estimates. You can edit any track's BPM or song key below."
+                  title="Spotify restricted /audio-features in Dev Mode for some tracks, so MakeASet used ReccoBeats lookup + deterministic estimates. You can edit any track's BPM or song key below."
                 >
                   ℹ {crate.featureSummary.estimated} estimated (editable)
                 </span>
@@ -466,7 +466,7 @@ export function PlaylistResultView({
                 <div>
                   <strong>Playlist write permission needed:</strong> Your
                   current session was imported from TopAlbums with read-only
-                  scopes. Authorize playlist editing once and DJMyPlaylist will
+                  scopes. Authorize playlist editing once and MakeASet will
                   bring you straight back to this sequenced tracklist.
                 </div>
                 <button
@@ -525,7 +525,7 @@ export function PlaylistResultView({
                   ? 'Generating Playlist…'
                   : crate.isDemo
                     ? 'Simulate Spotify Playlist Generation'
-                    : `Create "${playlistName.trim() || 'DJMyPlaylist Mix'}" on Spotify`}
+                    : `Create "${playlistName.trim() || 'MakeASet Mix'}" on Spotify`}
               </button>
             </div>
 
@@ -733,7 +733,7 @@ export function PlaylistResultView({
               Algorithm Thought Process Log ({narrationLogs.length} steps)
             </h3>
             <p className="mutedSmall">
-              Step-by-step narration of how DJMyPlaylist scanned keys/BPMs,
+              Step-by-step narration of how MakeASet scanned keys/BPMs,
               explored recursive lookahead branches, and refined the tracklist.
             </p>
           </div>

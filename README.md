@@ -4,8 +4,7 @@
 
 1. **[TopAlbums](./TopAlbums/)**: Ranks your top albums using your Spotify **Liked Songs** and **Top 50 Tracks**.
 2. **[SESH](./SESH/)**: Visualizes your Spotify Extended Streaming History (`my_spotify_data.zip`) directly in the browser.
-3. **[MakeASet](./MakeASet/)**: Interactive DJ set builder—confirm your Liked Songs crate or paste any public Spotify playlist URL, run track-by-track song key & BPM analysis, pick an opening track, follow Cohesion-scored next-track rankings that re-sort with every selection, and export the final tracklist to a Spotify playlist.
-4. **[DJMyPlaylist](./DJMyPlaylist/)**: The automated counterpart to **MakeASet**—scans your Spotify **Liked Songs** or any public playlist URL, maps every track by song key & BPM, automatically sequences the full crate (or an optimal `X`-track subset) with live narrated thought-process logs, and exports the tracklist back to Spotify.
+3. **[MakeASet](./MakeASet/)**: Automatic & Manual DJ set builder—confirm your Liked Songs crate or paste any public Spotify playlist URL, run track-by-track song key & BPM analysis, and toggle between **Automatic** full-crate / `X`-track recursive sequencing with live narrated thought logs and **Manual** Cohesion-scored track-by-track set building, then export the final tracklist to Spotify.
 
 ## GitHub Pages URLs
 
@@ -13,7 +12,6 @@
 - **TopAlbums**: `https://rohanvarshney.github.io/SpotKit/TopAlbums/` (OAuth Callback: `https://rohanvarshney.github.io/SpotKit/TopAlbums/callback`)
 - **SESH**: `https://rohanvarshney.github.io/SpotKit/SESH/`
 - **MakeASet**: `https://rohanvarshney.github.io/SpotKit/MakeASet/`
-- **DJMyPlaylist**: `https://rohanvarshney.github.io/SpotKit/DJMyPlaylist/`
 
 ## Copyright & License
 
@@ -23,4 +21,4 @@ This repository and all associated source code, algorithms, and user interface d
 
 ## Trademark & Non-Affiliation Disclaimer
 
-**SpotKit** (`TopAlbums`, `SESH`, `DJMyPlaylist`, and `MakeASet`) is an independent project created by Rohan Varshney and is **not** affiliated with, endorsed by, sponsored by, or officially connected with **Spotify AB**. "Spotify" and related marks are registered trademarks of Spotify AB.
+**SpotKit** (`TopAlbums`, `SESH`, and `MakeASet`) is an independent project created by Rohan Varshney and is **not** affiliated with, endorsed by, sponsored by, or officially connected with **Spotify AB**. "Spotify" and related marks are registered trademarks of Spotify AB.

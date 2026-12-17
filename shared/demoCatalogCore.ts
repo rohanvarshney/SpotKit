@@ -29,7 +29,7 @@ function escapeXml(str: string): string {
 }
 
 /**
- * Generates a 400x400 vinyl-record SVG cover shared across TopAlbums, DJMyPlaylist, and MakeASet.
+ * Generates a 400x400 vinyl-record SVG cover shared across TopAlbums and MakeASet.
  */
 export function createCoverSvg(
   title: string,
