@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 
 import { useState } from 'react'
-import { parsePlaylistId } from '../lib/camelotEngine'
-import { DEMO_PLAYLIST_PRESETS } from '../mocks/demoData'
+import { parsePlaylistId, parseTrackId } from '../lib/camelotEngine'
+import {
+  DEMO_ANCHOR_TRACK_PRESETS,
+  DEMO_PLAYLIST_PRESETS,
+} from '../mocks/demoData'
 import type { BuildMode, SourceMode } from '../types/spotify'
 import { ModeToggle } from './ModeToggle'
 
@@ -13,12 +16,14 @@ interface SourceDialogViewProps {
   initialPlaylistUrl: string
   initialBuildMode: BuildMode
   initialMaxTracks: number | null
+  initialAnchorTrackUrl: string
   error: string | null
   onContinue: (
     sourceMode: SourceMode,
     playlistUrl: string,
     buildMode: BuildMode,
     maxTracks: number | null,
+    anchorTrackUrl: string,
     skipAnimation?: boolean,
   ) => void
   onSwitchAccount: () => void
@@ -34,6 +39,7 @@ export function SourceDialogView({
   initialPlaylistUrl,
   initialBuildMode,
   initialMaxTracks,
+  initialAnchorTrackUrl,
   error,
   onContinue,
   onSwitchAccount,
@@ -43,6 +49,9 @@ export function SourceDialogView({
   const [buildMode, setBuildMode] = useState<BuildMode>(initialBuildMode)
   const [sourceMode, setSourceMode] = useState<SourceMode>(initialSourceMode)
   const [playlistUrl, setPlaylistUrl] = useState<string>(initialPlaylistUrl)
+  const [anchorTrackUrl, setAnchorTrackUrl] = useState<string>(
+    initialAnchorTrackUrl,
+  )
   const [limitEnabled, setLimitEnabled] = useState<boolean>(
     initialMaxTracks !== null && initialMaxTracks > 0,
   )
@@ -54,6 +63,13 @@ export function SourceDialogView({
   const trimmedUrl = playlistUrl.trim()
   const parsedPlaylistId = parsePlaylistId(trimmedUrl)
   const needsPlaylistUrl = sourceMode === 'playlist' || sourceMode === 'both'
+
+  const trimmedAnchorUrl = anchorTrackUrl.trim()
+  const parsedTrackId = parseTrackId(trimmedAnchorUrl)
+  const isValidDemoAnchor =
+    isDemo && /(demo_t\d+)/i.test(trimmedAnchorUrl)
+  const anchorUrlValid =
+    !trimmedAnchorUrl || Boolean(parsedTrackId) || isValidDemoAnchor
 
   const parsedCustomCount = Number.parseInt(customCountStr.trim(), 10)
   const effectiveMaxTracks: number | null =
@@ -116,12 +132,19 @@ export function SourceDialogView({
         return
       }
     }
+    if (buildMode === 'song' && trimmedAnchorUrl && !anchorUrlValid) {
+      setValidationError(
+        'Please paste a valid Spotify Track URL (e.g. https://open.spotify.com/track/...) or leave it blank to pick Song A from your crate.',
+      )
+      return
+    }
     setValidationError(null)
     onContinue(
       sourceMode,
       trimmedUrl,
       buildMode,
       effectiveMaxTracks,
+      trimmedAnchorUrl,
       skipAnimation,
     )
   }
@@ -394,6 +417,84 @@ export function SourceDialogView({
           </div>
         )}
 
+        {buildMode === 'song' && (
+          <div className="anchorTrackBox">
+            <div className="playlistUrlHeader">
+              <label htmlFor="anchorTrackInput" className="playlistUrlLabel">
+                Anchor Song (Song A) URL{' '}
+                <span className="mutedSmall" style={{ fontWeight: 500 }}>
+                  (Optional — or pick Song A from your crate next)
+                </span>
+              </label>
+            </div>
+            <div className="playlistUrlInputRow">
+              <input
+                id="anchorTrackInput"
+                type="text"
+                className="input"
+                placeholder="https://open.spotify.com/track/... or spotify:track:..."
+                value={anchorTrackUrl}
+                onChange={(e) => {
+                  setAnchorTrackUrl(e.target.value)
+                  setValidationError(null)
+                }}
+              />
+              {anchorTrackUrl && (
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() => {
+                    setAnchorTrackUrl('')
+                    setValidationError(null)
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {isDemo && (
+              <div className="presetChipsRow">
+                <span className="mutedSmall">Demo Anchor Songs:</span>
+                {DEMO_ANCHOR_TRACK_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`chipToggle ${
+                      trimmedAnchorUrl === preset.url ? 'active' : ''
+                    }`}
+                    onClick={() => {
+                      setAnchorTrackUrl(preset.url)
+                      setValidationError(null)
+                    }}
+                    title={preset.label}
+                  >
+                    {preset.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="playlistUrlMeta">
+              {trimmedAnchorUrl ? (
+                anchorUrlValid ? (
+                  <span className="urlValidText">
+                    ✓ Anchor track ready — MakeASet will match it against your
+                    crate
+                  </span>
+                ) : (
+                  <span className="urlWarnText">
+                    Could not detect a Spotify track ID in this URL yet.
+                  </span>
+                )
+              ) : (
+                <span className="mutedSmall">
+                  Leave blank to pick Song A from your analyzed crate, or paste
+                  any Spotify track URL to find mashups for it.
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {(validationError || error) && (
           <div className="errorBox" role="alert">
             {validationError || error}
@@ -405,7 +506,11 @@ export function SourceDialogView({
             <div>
               Mode:{' '}
               <strong>
-                {buildMode === 'auto' ? '⚡ Automatic' : '🎛️ Manual'}
+                {buildMode === 'auto'
+                  ? '⚡ Automatic'
+                  : buildMode === 'manual'
+                    ? '🎛️ Manual'
+                    : '🎵 Song (Mashup Finder)'}
               </strong>{' '}
               • Source:{' '}
               <strong>
@@ -444,7 +549,9 @@ export function SourceDialogView({
             <button type="submit" className="button spotifyBtn continueBtn">
               {buildMode === 'auto'
                 ? 'Continue & Auto-Sequence Set →'
-                : 'Continue & Run Track-by-Track Analysis →'}
+                : buildMode === 'song'
+                  ? 'Continue & Find Mashup →'
+                  : 'Continue & Run Track-by-Track Analysis →'}
             </button>
           </div>
         </div>

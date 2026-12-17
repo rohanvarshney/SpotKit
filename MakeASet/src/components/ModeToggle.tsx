@@ -57,6 +57,24 @@ export function ModeToggle({
             Cohesion-scored rankings that re-sort around every choice.
           </div>
         </button>
+
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === 'song'}
+          className={`modeToggleCard ${mode === 'song' ? 'selected' : ''}`}
+          onClick={() => onChange('song')}
+        >
+          <div className="sourceOptionHeader">
+            <span className="sourceOptionIcon">🎵</span>
+            <span className="sourceReadyBadge">Mashup Finder</span>
+          </div>
+          <div className="sourceOptionTitle">Song</div>
+          <div className="sourceOptionDesc">
+            Give one song and a crate — find the best mashup partner with a
+            Camelot wheel map, BPM sync math, and a downloadable PNG visual.
+          </div>
+        </button>
       </div>
     )
   }
@@ -84,6 +102,15 @@ export function ModeToggle({
         onClick={() => onChange('manual')}
       >
         🎛️ Manual
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={mode === 'song'}
+        className={`modeToggleBtn ${mode === 'song' ? 'active' : ''}`}
+        onClick={() => onChange('song')}
+      >
+        🎵 Song
       </button>
     </div>
   )

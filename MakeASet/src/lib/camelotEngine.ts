@@ -180,6 +180,34 @@ export function parsePlaylistId(rawInput: string): string | null {
   return null
 }
 
+/**
+ * Extracts a Spotify Track ID from a public URL, URI, or raw 22-char ID.
+ * Supports:
+ * - https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC
+ * - https://open.spotify.com/intl-en/track/4uLU6hMCjMI75M1A2tKUQC?si=abc
+ * - https://play.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC
+ * - spotify:track:4uLU6hMCjMI75M1A2tKUQC
+ * - 4uLU6hMCjMI75M1A2tKUQC
+ */
+export function parseTrackId(rawInput: string): string | null {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return null
+
+  const uriMatch = trimmed.match(/^spotify:track:([A-Za-z0-9]{15,32})$/i)
+  if (uriMatch) return uriMatch[1]
+
+  const urlMatch = trimmed.match(
+    /(?:open\.spotify\.com|play\.spotify\.com)\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{15,32})(?:[/?#]|$)/i,
+  )
+  if (urlMatch) return urlMatch[1]
+
+  if (/^[A-Za-z0-9]{22}$/.test(trimmed)) {
+    return trimmed
+  }
+
+  return null
+}
+
 function fnv1aHash(str: string): number {
   let hash = 2166136261
   for (let i = 0; i < str.length; i += 1) {

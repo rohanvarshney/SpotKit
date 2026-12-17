@@ -35,7 +35,7 @@ export type AudioFeatureSource =
   | 'manual'
 
 export type SourceMode = 'liked' | 'playlist' | 'both'
-export type TrackSourceOrigin = 'liked' | 'playlist'
+export type TrackSourceOrigin = 'liked' | 'playlist' | 'anchor'
 
 export interface SpotifyImage {
   url: string
@@ -212,7 +212,7 @@ export interface CreatedPlaylistResult {
   isDemo: boolean
 }
 
-export type BuildMode = 'auto' | 'manual'
+export type BuildMode = 'auto' | 'manual' | 'song'
 
 export type NarrationPhase =
   | 'scan'

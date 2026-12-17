@@ -4,7 +4,7 @@
 
 1. **[TopAlbums](./TopAlbums/)**: Ranks your top albums using your Spotify **Liked Songs** and **Top 50 Tracks**.
 2. **[SESH](./SESH/)**: Visualizes your Spotify Extended Streaming History (`my_spotify_data.zip`) directly in the browser.
-3. **[MakeASet](./MakeASet/)**: Automatic & Manual DJ set builder—confirm your Liked Songs crate or paste any public Spotify playlist URL, run track-by-track song key & BPM analysis, and toggle between **Automatic** full-crate / `X`-track recursive sequencing with live narrated thought logs and **Manual** Cohesion-scored track-by-track set building, then export the final tracklist to Spotify.
+3. **[MakeASet](./MakeASet/)**: Automatic, Manual, & Song Mashup DJ builder—confirm your Liked Songs crate or paste any public Spotify playlist URL, run track-by-track song key & BPM analysis, and toggle between **Automatic** full-crate / `X`-track recursive sequencing with live narrated thought logs, **Manual** Cohesion-scored track-by-track set building, and **Song** Mashup Finder (match one song against your crate with a Camelot wheel breakdown and downloadable PNG mashup card).
 
 ## GitHub Pages URLs
 

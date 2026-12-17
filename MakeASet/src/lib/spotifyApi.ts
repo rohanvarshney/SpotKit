@@ -19,6 +19,7 @@ import type {
 import {
   estimateTrackAudioFeatures,
   parsePlaylistId,
+  parseTrackId,
   pitchAndModeToCamelot,
 } from './camelotEngine'
 
@@ -684,6 +685,105 @@ export async function fetchAndAnalyzeCrate(options: {
       curated: 0,
       manual: 0,
     },
+  }
+}
+
+export async function fetchAndAnalyzeSingleTrack(
+  accessToken: string,
+  trackUrlOrId: string,
+): Promise<AnalyzedTrack> {
+  const trackId = parseTrackId(trackUrlOrId)
+  if (!trackId) {
+    throw new Error(
+      'Please paste a valid Spotify Track URL (e.g. https://open.spotify.com/track/...) or Track ID.',
+    )
+  }
+
+  const track = await spotifyFetch<SpotifyTrackFull>(
+    `/tracks/${trackId}`,
+    accessToken,
+  )
+
+  let matchedFeature: SpotifyAudioFeatures | null = null
+  let featureSource: AudioFeatureSource = 'estimated'
+
+  try {
+    const resp = await spotifyFetch<{
+      audio_features: Array<SpotifyAudioFeatures | null>
+    }>(`/audio-features?ids=${trackId}`, accessToken)
+    const found = resp.audio_features?.find((f) => f && f.id === track.id)
+    if (found && found.tempo > 0 && found.key >= 0) {
+      matchedFeature = found
+      featureSource = 'spotify'
+    }
+  } catch {
+    // Spotify /audio-features may be restricted in Dev Mode; fall back below
+  }
+
+  if (!matchedFeature) {
+    const reccoMap = await fetchReccoBeatsFeaturesBatch([track])
+    const recco = reccoMap.get(track.id)
+    if (recco && recco.tempo > 0 && recco.key >= 0) {
+      matchedFeature = recco
+      featureSource = 'reccobeats'
+    }
+  }
+
+  const estimated = estimateTrackAudioFeatures(track)
+  let bpm = estimated.bpm
+  let pitchClass = estimated.pitchClass
+  let mode: 0 | 1 = estimated.mode
+  let camelot = estimated.camelot
+  let musicalKey = estimated.musicalKey
+  let energy = estimated.energy
+  let danceability = estimated.danceability
+  let valence = estimated.valence
+
+  if (matchedFeature) {
+    bpm = Math.round(matchedFeature.tempo)
+    pitchClass = Math.max(0, Math.min(11, Math.round(matchedFeature.key)))
+    mode = matchedFeature.mode === 1 ? 1 : 0
+    const cam = pitchAndModeToCamelot(pitchClass, mode)
+    camelot = cam.camelot
+    musicalKey = cam.musicalKey
+    energy = Number(
+      Math.min(1, Math.max(0, matchedFeature.energy)).toFixed(2),
+    )
+    danceability = Number(
+      Math.min(1, Math.max(0, matchedFeature.danceability)).toFixed(2),
+    )
+    valence = Number(
+      Math.min(1, Math.max(0, matchedFeature.valence)).toFixed(2),
+    )
+  }
+
+  const images = track.album?.images ?? []
+  const bestImage = images[1]?.url || images[0]?.url || null
+
+  return {
+    id: track.id,
+    uri: track.uri || `spotify:track:${track.id}`,
+    name: track.name,
+    artists: track.artists.map((a) => a.name),
+    artistNames: track.artists.map((a) => a.name).join(', ') || 'Unknown Artist',
+    albumName: track.album?.name || 'Single',
+    albumId: track.album?.id || '',
+    albumArtUrl: bestImage,
+    durationMs: track.duration_ms || 0,
+    popularity: track.popularity ?? 50,
+    externalUrl: track.external_urls?.spotify ?? null,
+    previewUrl: track.preview_url ?? null,
+    isrc: track.external_ids?.isrc ?? null,
+    bpm,
+    camelot,
+    musicalKey,
+    pitchClass,
+    mode,
+    energy,
+    danceability,
+    valence,
+    featureSource,
+    sources: ['anchor'],
   }
 }
 

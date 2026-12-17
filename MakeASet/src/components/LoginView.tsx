@@ -99,16 +99,16 @@ export function LoginView({
         <p className="heroLead">
           Load your <em>Liked Songs</em> or paste any public Spotify playlist,
           scan every track by <strong>song key &amp; BPM</strong>, and toggle
-          between <strong>Automatic</strong> full-crate sequencing (with
-          optional <code>X</code>-track caps &amp; narrated thought logs) and{' '}
-          <strong>Manual</strong> track-by-track Cohesion building.
+          between <strong>Automatic</strong> full-crate sequencing,{' '}
+          <strong>Manual</strong> track-by-track building, and{' '}
+          <strong>Song</strong> Mashup Finder with downloadable PNG visuals.
         </p>
 
         <div className="featurePills">
-          <span className="pill">⚡ Automatic &amp; Manual Toggle</span>
+          <span className="pill">⚡ Automatic / Manual / Song Toggle</span>
+          <span className="pill">🎵 Mashup Finder + PNG Export</span>
           <span className="pill">💚 Liked Songs + Public Playlist URL</span>
-          <span className="pill">🎡 Song Key + BPM Cohesion</span>
-          <span className="pill">🧠 Recursive Solver + Live Logs</span>
+          <span className="pill">🎡 Camelot Key + BPM Cohesion</span>
           <span className="pill">🚀 Export Straight to Spotify</span>
         </div>
 

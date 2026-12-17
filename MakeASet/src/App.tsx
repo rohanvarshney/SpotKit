@@ -8,6 +8,7 @@ import brandLogoUrl from './assets/logo-transparent.png'
 import { AnalysisView } from './components/AnalysisView'
 import { FinalTracklistView } from './components/FinalTracklistView'
 import { LoginView } from './components/LoginView'
+import { MashupFinderView } from './components/MashupFinderView'
 import { ModeToggle } from './components/ModeToggle'
 import { PlaylistResultView } from './components/PlaylistResultView'
 import { SequencingView } from './components/SequencingView'
@@ -15,6 +16,7 @@ import { SetBuilderView } from './components/SetBuilderView'
 import { SourceDialogView } from './components/SourceDialogView'
 import {
   camelotToPitchAndMode,
+  parseTrackId,
   rankRemainingTracksByCohesion,
 } from './lib/camelotEngine'
 import {
@@ -26,6 +28,7 @@ import {
   InsufficientScopeError,
   createSpotifyPlaylistFromSet,
   fetchAndAnalyzeCrate,
+  fetchAndAnalyzeSingleTrack,
 } from './lib/spotifyApi'
 import {
   clearSpotifySession,
@@ -36,7 +39,7 @@ import {
   savePendingSetState,
   startSpotifyLogin,
 } from './lib/spotifyAuth'
-import { buildDemoCrate } from './mocks/demoData'
+import { buildDemoCrate, resolveDemoAnchorTrack } from './mocks/demoData'
 import type {
   AnalysisProgress,
   AnalyzedCrate,
@@ -59,6 +62,7 @@ type AppScreen =
   | 'builder'
   | 'summary'
   | 'result'
+  | 'mashup'
 
 const INITIAL_ANALYSIS_PROGRESS: AnalysisProgress = {
   stage: 'sources',
@@ -90,7 +94,9 @@ const INITIAL_SEQUENCING_PROGRESS: SequencingProgress = {
 function getInitialBuildMode(): BuildMode {
   if (typeof window === 'undefined') return 'auto'
   const mode = new URLSearchParams(window.location.search).get('mode')
-  return mode === 'manual' ? 'manual' : 'auto'
+  if (mode === 'manual') return 'manual'
+  if (mode === 'song') return 'song'
+  return 'auto'
 }
 
 function isSpotifyAuthOrAllowlistError(message: string): boolean {
@@ -120,12 +126,15 @@ export function App() {
   const [buildMode, setBuildMode] = useState<BuildMode>(getInitialBuildMode)
   const [sourceMode, setSourceMode] = useState<SourceMode>('liked')
   const [playlistUrl, setPlaylistUrl] = useState<string>('')
+  const [anchorTrackUrl, setAnchorTrackUrl] = useState<string>('')
   const [maxTracks, setMaxTracks] = useState<number | null>(null)
   const [preferredOpenerId, setPreferredOpenerId] = useState<string | null>(
     null,
   )
   const [crate, setCrate] = useState<AnalyzedCrate | null>(null)
   const [setTracks, setSetTracks] = useState<AnalyzedTrack[]>([])
+  const [mashupTrackA, setMashupTrackA] = useState<AnalyzedTrack | null>(null)
+  const [mashupTrackB, setMashupTrackB] = useState<AnalyzedTrack | null>(null)
   const [sequencerResult, setSequencerResult] =
     useState<SequencerResult | null>(null)
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress>(
@@ -256,10 +265,13 @@ export function App() {
     setIsDemo(true)
     setSourceMode('liked')
     setPlaylistUrl('')
+    setAnchorTrackUrl('')
     setMaxTracks(null)
     setPreferredOpenerId(null)
     setCrate(null)
     setSetTracks([])
+    setMashupTrackA(null)
+    setMashupTrackB(null)
     setSequencerResult(null)
     setNeedsWriteReauth(false)
     setScreen('source_dialog')
@@ -269,6 +281,8 @@ export function App() {
     chosenMode: SourceMode,
     chosenUrl: string,
     skipAnimation = false,
+    targetScreen: 'builder' | 'mashup' = 'builder',
+    resolvedAnchor: AnalyzedTrack | null = null,
   ) => {
     clearActiveTimer()
     const runId = runIdRef.current + 1
@@ -279,7 +293,11 @@ export function App() {
       setCrate(demoCrate)
       setSetTracks([])
       setSequencerResult(null)
-      setScreen('builder')
+      if (targetScreen === 'mashup') {
+        setMashupTrackA(resolvedAnchor)
+        setMashupTrackB(null)
+      }
+      setScreen(targetScreen)
       return
     }
 
@@ -395,7 +413,11 @@ export function App() {
         setCrate(demoCrate)
         setSetTracks([])
         setSequencerResult(null)
-        setScreen('builder')
+        if (targetScreen === 'mashup') {
+          setMashupTrackA(resolvedAnchor)
+          setMashupTrackB(null)
+        }
+        setScreen(targetScreen)
       }
     }, 360)
   }
@@ -595,6 +617,7 @@ export function App() {
     chosenUrl: string,
     chosenBuildMode: BuildMode,
     chosenMaxTracks: number | null,
+    chosenAnchorTrackUrl: string,
     skipAnimation = false,
   ) => {
     clearActiveTimer()
@@ -603,8 +626,11 @@ export function App() {
     setPlaylistUrl(chosenUrl)
     setBuildMode(chosenBuildMode)
     setMaxTracks(chosenMaxTracks)
+    setAnchorTrackUrl(chosenAnchorTrackUrl)
     setPreferredOpenerId(null)
     setSetTracks([])
+    setMashupTrackA(null)
+    setMashupTrackB(null)
     setSequencerResult(null)
 
     const runId = runIdRef.current + 1
@@ -612,7 +638,21 @@ export function App() {
 
     if (isDemo) {
       if (chosenBuildMode === 'manual') {
-        runManualDemoAnalysis(chosenMode, chosenUrl, skipAnimation)
+        runManualDemoAnalysis(chosenMode, chosenUrl, skipAnimation, 'builder')
+        return
+      }
+      if (chosenBuildMode === 'song') {
+        const previewCrate = buildDemoCrate(chosenMode, chosenUrl)
+        const resolvedAnchor = chosenAnchorTrackUrl.trim()
+          ? resolveDemoAnchorTrack(chosenAnchorTrackUrl, previewCrate.tracks)
+          : null
+        runManualDemoAnalysis(
+          chosenMode,
+          chosenUrl,
+          skipAnimation,
+          'mashup',
+          resolvedAnchor,
+        )
         return
       }
 
@@ -649,7 +689,7 @@ export function App() {
 
     setNeedsWriteReauth(!hasPlaylistWriteScope())
 
-    if (chosenBuildMode === 'manual') {
+    if (chosenBuildMode === 'manual' || chosenBuildMode === 'song') {
       setAnalysisProgress(INITIAL_ANALYSIS_PROGRESS)
       setScreen('analyzing')
 
@@ -666,8 +706,19 @@ export function App() {
         })
 
         if (runIdRef.current !== runId) return
+        if (chosenBuildMode === 'song' && chosenAnchorTrackUrl.trim()) {
+          const parsedTrackId = parseTrackId(chosenAnchorTrackUrl)
+          const existing = parsedTrackId
+            ? analyzedCrate.tracks.find((t) => t.id === parsedTrackId)
+            : undefined
+          const anchorTrack =
+            existing ??
+            (await fetchAndAnalyzeSingleTrack(token, chosenAnchorTrackUrl))
+          if (runIdRef.current !== runId) return
+          setMashupTrackA(anchorTrack)
+        }
         setCrate(analyzedCrate)
-        setScreen('builder')
+        setScreen(chosenBuildMode === 'song' ? 'mashup' : 'builder')
       } catch (err) {
         if (runIdRef.current !== runId) return
         const msg = err instanceof Error ? err.message : String(err)
@@ -776,6 +827,14 @@ export function App() {
       return
     }
 
+    if (nextMode === 'song') {
+      setBuildMode('song')
+      if (crate) {
+        setScreen('mashup')
+      }
+      return
+    }
+
     setBuildMode('auto')
     if (!crate) return
 
@@ -792,6 +851,46 @@ export function App() {
     setPreferredOpenerId(openerHint)
     setSequencerResult(nextResult)
     setScreen('result')
+  }
+
+  const handleLoadExternalAnchorTrack = async (rawUrl: string) => {
+    if (!crate) return
+    if (isDemo || crate.isDemo) {
+      const resolved = resolveDemoAnchorTrack(rawUrl, crate.tracks)
+      if (!resolved) {
+        throw new Error(
+          'Could not detect a Spotify Track URL or Demo Track preset.',
+        )
+      }
+      setMashupTrackA(resolved)
+      setMashupTrackB(null)
+      return
+    }
+
+    const parsedId = parseTrackId(rawUrl)
+    if (!parsedId) {
+      throw new Error(
+        'Please paste a valid Spotify Track URL (e.g. https://open.spotify.com/track/...).',
+      )
+    }
+
+    const existing = crate.tracks.find((t) => t.id === parsedId)
+    if (existing) {
+      setMashupTrackA(existing)
+      setMashupTrackB(null)
+      return
+    }
+
+    const token = await getValidAccessToken()
+    if (!token) {
+      throw new Error(
+        'Your Spotify session expired. Please reconnect to load external tracks.',
+      )
+    }
+
+    const loaded = await fetchAndAnalyzeSingleTrack(token, rawUrl)
+    setMashupTrackA(loaded)
+    setMashupTrackB(null)
   }
 
   const handleSelectTrack = (track: AnalyzedTrack) => {
@@ -841,10 +940,17 @@ export function App() {
     setPlaylistUrl(nextPlaylistUrl)
     setPreferredOpenerId(null)
     setSetTracks([])
+    setMashupTrackA(null)
+    setMashupTrackB(null)
     setSequencerResult(null)
 
     if (buildMode === 'manual') {
-      runManualDemoAnalysis(nextMode, nextPlaylistUrl, !replayAnimation)
+      runManualDemoAnalysis(nextMode, nextPlaylistUrl, !replayAnimation, 'builder')
+      return
+    }
+
+    if (buildMode === 'song') {
+      runManualDemoAnalysis(nextMode, nextPlaylistUrl, !replayAnimation, 'mashup')
       return
     }
 
@@ -1004,6 +1110,8 @@ export function App() {
       })
     }
     setSetTracks((prev) => prev.map(patchTrack))
+    setMashupTrackA((prev) => (prev ? patchTrack(prev) : prev))
+    setMashupTrackB((prev) => (prev ? patchTrack(prev) : prev))
 
     if (sequencerResult && nextCrateTracks) {
       const nextOrdered = sequencerResult.orderedTracks.map(patchTrack)
@@ -1087,11 +1195,14 @@ export function App() {
       clearDemoQueryParam()
       setCrate(null)
       setSetTracks([])
+      setMashupTrackA(null)
+      setMashupTrackB(null)
       setSequencerResult(null)
       setIsDemo(false)
       setError(null)
       setSourceMode('liked')
       setPlaylistUrl('')
+      setAnchorTrackUrl('')
       const token = await getValidAccessToken().catch(() => null)
       setNeedsWriteReauth(token ? !hasPlaylistWriteScope() : false)
       setScreen(token ? 'source_dialog' : 'login')
@@ -1100,6 +1211,8 @@ export function App() {
     clearSpotifySession()
     setCrate(null)
     setSetTracks([])
+    setMashupTrackA(null)
+    setMashupTrackB(null)
     setSequencerResult(null)
     setIsDemo(false)
     setError(null)
@@ -1108,7 +1221,10 @@ export function App() {
 
   const showWorkspaceModeBar =
     crate !== null &&
-    (screen === 'builder' || screen === 'summary' || screen === 'result')
+    (screen === 'builder' ||
+      screen === 'summary' ||
+      screen === 'result' ||
+      screen === 'mashup')
 
   return (
     <div className="appShell">
@@ -1178,13 +1294,22 @@ export function App() {
             initialPlaylistUrl={playlistUrl}
             initialBuildMode={buildMode}
             initialMaxTracks={maxTracks}
+            initialAnchorTrackUrl={anchorTrackUrl}
             error={error}
-            onContinue={(mode, url, chosenBuildMode, chosenMax, skipAnim) =>
+            onContinue={(
+              mode,
+              url,
+              chosenBuildMode,
+              chosenMax,
+              chosenAnchorUrl,
+              skipAnim,
+            ) =>
               void handleContinueFromSourceDialog(
                 mode,
                 url,
                 chosenBuildMode,
                 chosenMax,
+                chosenAnchorUrl,
                 skipAnim,
               )
             }
@@ -1221,8 +1346,10 @@ export function App() {
             </div>
             <span className="mutedSmall">
               {buildMode === 'auto'
-                ? 'Auto-sequenced from your analyzed crate • switch to Manual anytime'
-                : 'Manual track-by-track mode • switch to Automatic anytime without re-scanning'}
+                ? 'Auto-sequenced from your analyzed crate • switch to Manual or Song anytime'
+                : buildMode === 'song'
+                  ? 'Mashup Finder • pick Song A + Song B to inspect & download a mashup PNG'
+                  : 'Manual track-by-track mode • switch to Automatic or Song anytime without re-scanning'}
             </span>
           </div>
         )}
@@ -1288,6 +1415,34 @@ export function App() {
             onUpdateTrackMeta={handleUpdateTrackMeta}
             onCreatePlaylist={handleCreatePlaylist}
             onAuthorizeWriteScope={() => void handleAuthorizeWriteScope()}
+            onConnectRealSpotify={
+              crate.isDemo ? () => void handleLoginClick(false) : undefined
+            }
+            onChangeSources={() => setScreen('source_dialog')}
+            onBackToLogin={() => void handleExitToLogin()}
+          />
+        )}
+        {screen === 'mashup' && crate && (
+          <MashupFinderView
+            crate={crate}
+            trackA={mashupTrackA}
+            trackB={mashupTrackB}
+            brandLogoSrc={brandLogoUrl}
+            signatureSrc={freehandSignatureUrl}
+            currentPlaylistUrl={playlistUrl}
+            onSelectTrackA={setMashupTrackA}
+            onSelectTrackB={setMashupTrackB}
+            onSwapTracks={() => {
+              const prevA = mashupTrackA
+              const prevB = mashupTrackB
+              setMashupTrackA(prevB)
+              setMashupTrackB(prevA)
+            }}
+            onLoadExternalAnchorTrack={handleLoadExternalAnchorTrack}
+            onUpdateTrackMeta={handleUpdateTrackMeta}
+            onSwitchDemoSource={
+              crate.isDemo ? handleSwitchDemoSource : undefined
+            }
             onConnectRealSpotify={
               crate.isDemo ? () => void handleLoginClick(false) : undefined
             }

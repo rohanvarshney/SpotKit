@@ -13,7 +13,11 @@ import {
   createCoverSvg,
   type SharedDemoPlaylistPreset,
 } from '../../../shared/spotkitDemoCatalog'
-import { camelotToPitchAndMode, parsePlaylistId } from '../lib/camelotEngine'
+import {
+  camelotToPitchAndMode,
+  parsePlaylistId,
+  parseTrackId,
+} from '../lib/camelotEngine'
 import type { AnalyzedCrate, AnalyzedTrack, SourceMode } from '../types/spotify'
 
 export type DemoPlaylistPreset = SharedDemoPlaylistPreset
@@ -49,4 +53,71 @@ export function buildDemoCrate(
   playlistUrl?: string,
 ): AnalyzedCrate {
   return buildSharedDemoCrate(CRATE_DEPS, sourceMode, playlistUrl)
+}
+
+export interface DemoAnchorTrackPreset {
+  id: string
+  label: string
+  shortLabel: string
+  url: string
+}
+
+export const DEMO_ANCHOR_TRACK_PRESETS: DemoAnchorTrackPreset[] = [
+  {
+    id: 'demo_t01',
+    label: 'RÜFÜS DU SOL — Innerbloom (8A • 122 BPM)',
+    shortLabel: 'Innerbloom (8A • 122)',
+    url: 'https://open.spotify.com/track/demo_t01',
+  },
+  {
+    id: 'demo_t04',
+    label: 'Disclosure — Latch ft. Sam Smith (9A • 122 BPM)',
+    shortLabel: 'Latch (9A • 122)',
+    url: 'https://open.spotify.com/track/demo_t04',
+  },
+  {
+    id: 'demo_t03',
+    label: 'Ben Böhmer — Begin Again (7A • 120 BPM)',
+    shortLabel: 'Begin Again (7A • 120)',
+    url: 'https://open.spotify.com/track/demo_t03',
+  },
+  {
+    id: 'demo_t111',
+    label: "Oasis — Don't Look Back in Anger (8B • 82 BPM)",
+    shortLabel: "Don't Look Back in Anger (8B • 82)",
+    url: 'https://open.spotify.com/track/demo_t111',
+  },
+]
+
+export function resolveDemoAnchorTrack(
+  rawInput: string,
+  crateTracks: AnalyzedTrack[],
+): AnalyzedTrack | null {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return null
+
+  const allTracks = buildDemoTracksForMode('both')
+  const combined = [...crateTracks, ...allTracks]
+
+  const demoIdMatch = trimmed.match(/(demo_t\d+)/i)
+  if (demoIdMatch) {
+    const found = combined.find((t) => t.id === demoIdMatch[1])
+    if (found) return found
+  }
+
+  const parsedId = parseTrackId(trimmed)
+  if (parsedId) {
+    const direct = combined.find((t) => t.id === parsedId)
+    if (direct) return direct
+
+    if (allTracks.length > 0) {
+      let hash = 0
+      for (let i = 0; i < parsedId.length; i += 1) {
+        hash = (hash * 31 + parsedId.charCodeAt(i)) >>> 0
+      }
+      return allTracks[hash % allTracks.length]
+    }
+  }
+
+  return null
 }
