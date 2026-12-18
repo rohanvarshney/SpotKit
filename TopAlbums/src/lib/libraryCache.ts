@@ -4,7 +4,7 @@
 import type { RawLibraryDataset, SpotifyAlbumFull } from '../types/spotify'
 
 export const DATASET_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
-export const ALBUM_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days for immutable album tracklists
+export const ALBUM_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours (short-lived performance cache)
 
 const DB_NAME = 'spotkit_topalbums_db'
 const DB_VERSION = 1
@@ -111,6 +111,18 @@ export async function setCachedLibraryDataset(
     expiresAt: now + ttlMs,
   }
   memoryDatasetRecord = record
+  if (dataset.hydratedAlbumsMap) {
+    for (const album of Object.values(dataset.hydratedAlbumsMap)) {
+      if (album?.id) {
+        memoryAlbumStore.set(album.id, {
+          albumId: album.id,
+          album,
+          savedAt: now,
+          expiresAt: now + ALBUM_CACHE_TTL_MS,
+        })
+      }
+    }
+  }
 
   const db = await openCacheDb()
   if (!db) return
@@ -148,13 +160,21 @@ export async function setCachedLibraryDataset(
 
 export async function clearCachedLibraryDataset(): Promise<void> {
   memoryDatasetRecord = null
+  memoryAlbumStore.clear()
   const db = await openCacheDb()
   if (!db) return
 
   await new Promise<void>((resolve) => {
     try {
-      const tx = db.transaction(DATASET_STORE, 'readwrite')
+      const storeNames = [DATASET_STORE]
+      if (db.objectStoreNames.contains(ALBUM_STORE)) {
+        storeNames.push(ALBUM_STORE)
+      }
+      const tx = db.transaction(storeNames, 'readwrite')
       tx.objectStore(DATASET_STORE).delete(ACTIVE_DATASET_KEY)
+      if (storeNames.includes(ALBUM_STORE)) {
+        tx.objectStore(ALBUM_STORE).clear()
+      }
       tx.oncomplete = () => resolve()
       tx.onerror = () => resolve()
     } catch {

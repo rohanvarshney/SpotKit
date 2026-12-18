@@ -293,7 +293,7 @@ export function PlaylistResultView({
               {showEstimationNote && (
                 <span
                   className="metaPill subtleWarnPill"
-                  title="Spotify restricted /audio-features in Dev Mode for some tracks, so MakeASet used ReccoBeats lookup + deterministic estimates. You can edit any track's BPM or song key below."
+                  title="Spotify restricted /audio-features in Spotify Personal Tier for some tracks, so MakeASet used ReccoBeats lookup + deterministic estimates. You can edit any track's BPM or song key below."
                 >
                   ℹ {crate.featureSummary.estimated} estimated (editable)
                 </span>

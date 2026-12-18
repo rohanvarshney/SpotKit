@@ -9,7 +9,10 @@ import { DashboardView } from './components/DashboardView'
 import { LoadingView } from './components/LoadingView'
 import { LoginView } from './components/LoginView'
 import {
+  DEFAULT_MAX_HYDRATE_ALBUMS,
   discoverAndHydrateParentAlbumsForSingles,
+  fetchAlbumsBatchFull,
+  fetchArtistImagesBatch,
   fetchSingleAlbumFull,
   fetchUserLibraryAndMetadata,
   selectCandidateAlbumIdsToHydrate,
@@ -101,7 +104,7 @@ export function App() {
             // Background check: if any candidate full albums (e.g. albums whose singles were liked) aren't hydrated yet, hydrate them seamlessly
             const candidateIds = selectCandidateAlbumIdsToHydrate(
               cached.savedTracks,
-              200,
+              DEFAULT_MAX_HYDRATE_ALBUMS,
             )
             const missingIds = candidateIds.filter(
               (id) => !cached.hydratedAlbumsMap[id],
@@ -116,19 +119,12 @@ export function App() {
             const activeToken = await getValidAccessToken()
 
             const newlyHydrated = { ...fromAlbumCache }
-            if (activeToken && stillMissing.length > 0) {
-              for (let i = 0; i < stillMissing.length; i += 6) {
-                if (cancelled) break
-                const batch = stillMissing.slice(i, i + 6)
-                const settled = await Promise.allSettled(
-                  batch.map((id) => fetchSingleAlbumFull(id, activeToken)),
-                )
-                for (const res of settled) {
-                  if (res.status === 'fulfilled' && res.value?.id) {
-                    newlyHydrated[res.value.id] = res.value
-                  }
-                }
-              }
+            if (activeToken && stillMissing.length > 0 && !cancelled) {
+              const batchResult = await fetchAlbumsBatchFull(
+                stillMissing,
+                activeToken,
+              )
+              Object.assign(newlyHydrated, batchResult)
             }
 
             if (activeToken && !cancelled) {
@@ -145,13 +141,39 @@ export function App() {
               Object.assign(newlyHydrated, discoveredParents)
             }
 
-            if (!cancelled && Object.keys(newlyHydrated).length > 0) {
+            let artistImagesMap = cached.artistImagesMap
+            if (activeToken && !cancelled && !artistImagesMap) {
+              const artistCounts = new Map<string, number>()
+              for (const item of cached.savedTracks) {
+                const aid =
+                  item?.track?.artists?.[0]?.id ||
+                  item?.track?.album?.artists?.[0]?.id
+                if (aid) {
+                  artistCounts.set(aid, (artistCounts.get(aid) || 0) + 1)
+                }
+              }
+              const topArtistIds = Array.from(artistCounts.entries())
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 200)
+                .map(([id]) => id)
+              artistImagesMap = await fetchArtistImagesBatch(
+                topArtistIds,
+                activeToken,
+              )
+            }
+
+            if (
+              !cancelled &&
+              (Object.keys(newlyHydrated).length > 0 ||
+                (!cached.artistImagesMap && artistImagesMap))
+            ) {
               const updatedDataset: RawLibraryDataset = {
                 ...cached,
                 hydratedAlbumsMap: {
                   ...cached.hydratedAlbumsMap,
                   ...newlyHydrated,
                 },
+                artistImagesMap,
               }
               setDataset(updatedDataset)
               void setCachedLibraryDataset(updatedDataset)

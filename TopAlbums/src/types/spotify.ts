@@ -21,6 +21,7 @@ export interface SpotifyAlbumSimple {
   id: string
   name: string
   album_type: AlbumType
+  album_group?: 'album' | 'single' | 'compilation' | 'appears_on'
   total_tracks: number
   release_date: string
   images: SpotifyImage[]
@@ -91,6 +92,7 @@ export interface RawLibraryDataset {
   savedTracks: SpotifySavedTrackItem[]
   topTracksMap: Record<string, UserTopTrackEntry>
   hydratedAlbumsMap: Record<string, SpotifyAlbumFull>
+  artistImagesMap?: Record<string, string>
   isDemo: boolean
   fetchedAt: string
 }
@@ -157,6 +159,7 @@ export interface ScoredAlbum {
   primaryArtist: string
   releaseDate: string
   releaseYear: string
+  label?: string
   coverUrl: string
   fallbackCoverUrl?: string
   spotifyUrl: string

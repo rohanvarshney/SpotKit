@@ -116,10 +116,10 @@ export function LoginView({
           (isAllowlist403Error ? (
             <div className="errorBox allowlistErrorBox" role="alert">
               <div className="allowlistErrorTitle">
-                Spotify Development Mode — Account Not on Allowlist (403)
+                Spotify Personal Tier — Account Not on Allowlist (403)
               </div>
               <p className="allowlistErrorLead">
-                Spotify restricts apps in Development Mode to 25 manually
+                Spotify restricts Personal Tier apps to up to 5 manually
                 allowlisted accounts. Your Spotify login succeeded, but your
                 account hasn&apos;t been added to this app&apos;s invite list
                 yet.
@@ -135,7 +135,7 @@ export function LoginView({
                   .
                 </li>
                 <li>
-                  <strong>Or use your own free Client ID (instant):</strong>{' '}
+                  <strong>Or use your own Personal Tier Client ID (requires Spotify Premium):</strong>{' '}
                   Create an app at{' '}
                   <a
                     href="https://developer.spotify.com/dashboard"

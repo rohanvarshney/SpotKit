@@ -33,6 +33,7 @@ export interface ArtistGroupSummary {
   artistId: string
   artistName: string
   artistSpotifyUrl: string
+  artistImageUrl?: string
   albums: { album: ScoredAlbum; globalRank: number; artistRank: number }[]
   totalLikedTracks: number
   totalCatalogTracks: number
@@ -120,7 +121,10 @@ const FIB_TIER_SUB_LABELS: Record<string, string> = {
   F: 'Levels 144+',
 }
 
-export function buildArtistGroups(albums: ScoredAlbum[]): ArtistGroupSummary[] {
+export function buildArtistGroups(
+  albums: ScoredAlbum[],
+  artistImagesMap?: Record<string, string>,
+): ArtistGroupSummary[] {
   if (albums.length === 0) return []
 
   const grouped = new Map<
@@ -227,6 +231,7 @@ export function buildArtistGroups(albums: ScoredAlbum[]): ArtistGroupSummary[] {
       artistId: bucket.artistId,
       artistName: bucket.artistName,
       artistSpotifyUrl: bucket.artistSpotifyUrl,
+      artistImageUrl: artistImagesMap?.[bucket.artistId] || undefined,
       albums: rankedAlbums,
       totalLikedTracks,
       totalCatalogTracks,

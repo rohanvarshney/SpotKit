@@ -22,6 +22,10 @@ import {
 
 const API_BASE = 'https://api.spotify.com/v1'
 
+export const DEFAULT_MAX_HYDRATE_ALBUMS = 600
+export const SPOTIFY_ALBUMS_BATCH_SIZE = 20
+export const SPOTIFY_ARTISTS_BATCH_SIZE = 50
+
 async function spotifyFetch<T>(
   endpointOrUrl: string,
   accessToken: string,
@@ -63,7 +67,7 @@ interface PaginatedResponse<T> {
 
 export function selectCandidateAlbumIdsToHydrate(
   savedTracks: SpotifySavedTrackItem[],
-  maxCandidates = 200,
+  maxCandidates = DEFAULT_MAX_HYDRATE_ALBUMS,
 ): string[] {
   const albumLikedCounts = new Map<string, number>()
   const albumMetaById = new Map<string, SpotifyAlbumSimple>()
@@ -215,6 +219,7 @@ export async function discoverAndHydrateParentAlbumsForSingles(
       const seenCanonicalTitles = new Set<string>()
       for (const alb of page.items || []) {
         if (!alb?.id || alb.album_type !== 'album') continue
+        if (alb.album_group && alb.album_group !== 'album') continue
         if (hydratedAlbumsMap[alb.id]) continue
         const canon = normalizeAlbumTitle(alb.name).toLowerCase()
         if (seenCanonicalTitles.has(canon)) continue
@@ -230,42 +235,29 @@ export async function discoverAndHydrateParentAlbumsForSingles(
     }
   }
 
-  for (let i = 0; i < albumIdsToHydrate.length; i += 6) {
-    const batch = albumIdsToHydrate.slice(i, i + 6)
-    const settled = await Promise.allSettled(
-      batch.map((b) => fetchSingleAlbumFull(b.albumId, accessToken)),
+  const uniqueAlbumIds = Array.from(
+    new Set(albumIdsToHydrate.map((b) => b.albumId)),
+  )
+  const fetchedAlbums = await fetchAlbumsBatchFull(uniqueAlbumIds, accessToken)
+
+  for (const entry of albumIdsToHydrate) {
+    const fullAlb = fetchedAlbums[entry.albumId]
+    if (!fullAlb?.id) continue
+    const matchesAnySingle = (fullAlb.tracks?.items || []).some((trk) =>
+      entry.expectedTitles.has(normalizeTrackTitle(trk.name)),
     )
-    settled.forEach((res, idx) => {
-      if (res.status === 'fulfilled' && res.value?.id) {
-        const fullAlb = res.value
-        const expected = batch[idx].expectedTitles
-        const matchesAnySingle = (fullAlb.tracks?.items || []).some((trk) =>
-          expected.has(normalizeTrackTitle(trk.name)),
-        )
-        if (matchesAnySingle) {
-          discoveredMap[fullAlb.id] = fullAlb
-        }
-      }
-    })
+    if (matchesAnySingle) {
+      discoveredMap[fullAlb.id] = fullAlb
+    }
   }
 
   return discoveredMap
 }
 
-export async function fetchSingleAlbumFull(
-  albumId: string,
+async function hydrateRemainingAlbumTracks(
+  alb: SpotifyAlbumFull,
   accessToken: string,
 ): Promise<SpotifyAlbumFull> {
-  const cached = await getCachedHydratedAlbums([albumId])
-  if (cached[albumId]) {
-    return cached[albumId]
-  }
-
-  const alb = await spotifyFetch<SpotifyAlbumFull>(
-    `/albums/${albumId}`,
-    accessToken,
-  )
-
   // If the album has more than 50 tracks (or a paginated `tracks.next` cursor),
   // fetch all remaining pages from /v1/albums/{id}/tracks so the tracklist is complete.
   let nextTracksUrl: string | null =
@@ -294,6 +286,110 @@ export async function fetchSingleAlbumFull(
   }
   await setCachedHydratedAlbum(alb)
   return alb
+}
+
+export async function fetchSingleAlbumFull(
+  albumId: string,
+  accessToken: string,
+): Promise<SpotifyAlbumFull> {
+  const cached = await getCachedHydratedAlbums([albumId])
+  if (cached[albumId]) {
+    return cached[albumId]
+  }
+
+  const alb = await spotifyFetch<SpotifyAlbumFull>(
+    `/albums/${albumId}`,
+    accessToken,
+  )
+
+  return hydrateRemainingAlbumTracks(alb, accessToken)
+}
+
+export async function fetchAlbumsBatchFull(
+  albumIds: string[],
+  accessToken: string,
+  options?: {
+    onBatchHydrated?: (albums: SpotifyAlbumFull[]) => void
+  },
+): Promise<Record<string, SpotifyAlbumFull>> {
+  const uniqueIds = Array.from(new Set(albumIds.filter(Boolean)))
+  if (uniqueIds.length === 0) return {}
+
+  const cached = await getCachedHydratedAlbums(uniqueIds)
+  const result: Record<string, SpotifyAlbumFull> = { ...cached }
+  const cachedHits = Object.values(cached)
+  if (cachedHits.length > 0) {
+    options?.onBatchHydrated?.(cachedHits)
+  }
+
+  const uncachedIds = uniqueIds.filter((id) => !result[id])
+  for (let i = 0; i < uncachedIds.length; i += SPOTIFY_ALBUMS_BATCH_SIZE) {
+    const chunk = uncachedIds.slice(i, i + SPOTIFY_ALBUMS_BATCH_SIZE)
+    const chunkHydrated: SpotifyAlbumFull[] = []
+
+    try {
+      const batchResp = await spotifyFetch<{
+        albums: Array<SpotifyAlbumFull | null>
+      }>(`/albums?ids=${chunk.join(',')}`, accessToken)
+
+      for (const alb of batchResp.albums || []) {
+        if (!alb?.id) continue
+        const complete = await hydrateRemainingAlbumTracks(alb, accessToken)
+        result[complete.id] = complete
+        chunkHydrated.push(complete)
+      }
+    } catch {
+      // Fallback to individual GET /v1/albums/{id} waves if batch endpoint fails
+      for (let j = 0; j < chunk.length; j += 6) {
+        const wave = chunk.slice(j, j + 6)
+        const settled = await Promise.allSettled(
+          wave.map((id) => fetchSingleAlbumFull(id, accessToken)),
+        )
+        for (const res of settled) {
+          if (res.status === 'fulfilled' && res.value?.id) {
+            result[res.value.id] = res.value
+            chunkHydrated.push(res.value)
+          }
+        }
+      }
+    }
+
+    if (chunkHydrated.length > 0) {
+      options?.onBatchHydrated?.(chunkHydrated)
+    }
+  }
+
+  return result
+}
+
+export async function fetchArtistImagesBatch(
+  artistIds: string[],
+  accessToken: string,
+): Promise<Record<string, string>> {
+  const uniqueIds = Array.from(new Set(artistIds.filter(Boolean)))
+  const imagesMap: Record<string, string> = {}
+  if (uniqueIds.length === 0) return imagesMap
+
+  for (let i = 0; i < uniqueIds.length; i += SPOTIFY_ARTISTS_BATCH_SIZE) {
+    const chunk = uniqueIds.slice(i, i + SPOTIFY_ARTISTS_BATCH_SIZE)
+    try {
+      const resp = await spotifyFetch<{
+        artists: Array<{ id: string; images?: Array<{ url: string }> } | null>
+      }>(`/artists?ids=${chunk.join(',')}`, accessToken)
+
+      for (const artist of resp.artists || []) {
+        if (!artist?.id || !artist.images?.length) continue
+        const url = artist.images[1]?.url || artist.images[0]?.url
+        if (url) {
+          imagesMap[artist.id] = url
+        }
+      }
+    } catch {
+      // Progressive enhancement: never fail library loading if artist photos fail
+    }
+  }
+
+  return imagesMap
 }
 
 export async function fetchUserLibraryAndMetadata(
@@ -429,10 +525,13 @@ export async function fetchUserLibraryAndMetadata(
     `Indexed ${Object.keys(topTracksMap).length} unique Top Tracks across time scopes`,
   )
 
-  // Stage 4: Determine candidate albums to hydrate full tracklists (/v1/albums/{id})
-  // Note: Spotify removed the bulk `GET /v1/albums?ids=...` endpoint in 2026 for Dev Mode apps,
-  // so we fetch candidate albums individually via `GET /v1/albums/{id}` with bounded concurrency.
-  const candidateAlbumIds = selectCandidateAlbumIdsToHydrate(savedTracks, 200)
+  // Stage 4: Determine candidate albums to hydrate full tracklists via batched GET /v1/albums?ids=...
+  // Spotify restored bulk `GET /v1/albums?ids=...` (up to 20 per request) in the Dec 2026 Personal Tier update,
+  // with single-album fallback and `>50`-track pagination for deluxe/box-set releases.
+  const candidateAlbumIds = selectCandidateAlbumIdsToHydrate(
+    savedTracks,
+    DEFAULT_MAX_HYDRATE_ALBUMS,
+  )
 
   const cachedAlbumsMap = await getCachedHydratedAlbums(candidateAlbumIds)
   const hydratedAlbumsMap: Record<string, SpotifyAlbumFull> = {
@@ -448,46 +547,45 @@ export async function fetchUserLibraryAndMetadata(
     )
   }
 
-  const concurrency = 6
-
-  for (let i = 0; i < uncachedAlbumIds.length; i += concurrency) {
-    const batch = uncachedAlbumIds.slice(i, i + concurrency)
-    const settled = await Promise.allSettled(
-      batch.map((albId) => fetchSingleAlbumFull(albId, accessToken)),
+  let hydratedCount = cachedCount
+  if (uncachedAlbumIds.length > 0) {
+    const batchHydrated = await fetchAlbumsBatchFull(
+      uncachedAlbumIds,
+      accessToken,
+      {
+        onBatchHydrated: (chunkAlbums) => {
+          for (const alb of chunkAlbums) {
+            hydratedAlbumsMap[alb.id] = alb
+          }
+          hydratedCount = Math.min(
+            candidateAlbumIds.length,
+            hydratedCount + chunkAlbums.length,
+          )
+          const firstHydrated = chunkAlbums[0]
+          if (firstHydrated) {
+            pushRecent(
+              `Hydrated tracklist: ${firstHydrated.name} (${firstHydrated.total_tracks} tracks)`,
+            )
+          }
+          const ratio =
+            candidateAlbumIds.length > 0
+              ? hydratedCount / candidateAlbumIds.length
+              : 1
+          onProgress({
+            stage: 'album_hydration',
+            stageLabel: 'Hydrating Complete Album Tracklists',
+            detail: `Fetched full tracklists for ${hydratedCount} of ${candidateAlbumIds.length} candidate albums…`,
+            likedFetched: savedTracks.length,
+            likedTotal: totalLiked,
+            albumsHydrated: hydratedCount,
+            albumsTotal: candidateAlbumIds.length,
+            recentItems: [...recentItems],
+            percent: Math.round(70 + ratio * 23),
+          })
+        },
+      },
     )
-
-    let firstHydrated: SpotifyAlbumFull | null = null
-    for (const res of settled) {
-      if (res.status === 'fulfilled' && res.value?.id) {
-        hydratedAlbumsMap[res.value.id] = res.value
-        if (!firstHydrated) firstHydrated = res.value
-      }
-    }
-
-    if (firstHydrated) {
-      pushRecent(
-        `Hydrated tracklist: ${firstHydrated.name} (${firstHydrated.total_tracks} tracks)`,
-      )
-    }
-
-    const hydratedCount =
-      cachedCount + Math.min(uncachedAlbumIds.length, i + batch.length)
-    const ratio =
-      candidateAlbumIds.length > 0
-        ? hydratedCount / candidateAlbumIds.length
-        : 1
-
-    onProgress({
-      stage: 'album_hydration',
-      stageLabel: 'Hydrating Complete Album Tracklists',
-      detail: `Fetched full tracklists for ${hydratedCount} of ${candidateAlbumIds.length} candidate albums…`,
-      likedFetched: savedTracks.length,
-      likedTotal: totalLiked,
-      albumsHydrated: hydratedCount,
-      albumsTotal: candidateAlbumIds.length,
-      recentItems: [...recentItems],
-      percent: Math.round(70 + ratio * 25),
-    })
+    Object.assign(hydratedAlbumsMap, batchHydrated)
   }
 
   // Stage 4b: Discover parent LPs for artists where the user liked 2+ standalone singles (e.g. pre-release singles for an album)
@@ -502,6 +600,24 @@ export async function fetchUserLibraryAndMetadata(
       `Matched singles to parent album: ${alb.name} (${alb.total_tracks} tracks)`,
     )
   }
+
+  // Stage 4c: Batched artist profile photos (GET /v1/artists?ids=..., up to 50 per request)
+  const artistLikedCounts = new Map<string, number>()
+  for (const item of savedTracks) {
+    const primaryArtistId =
+      item?.track?.artists?.[0]?.id || item?.track?.album?.artists?.[0]?.id
+    if (primaryArtistId) {
+      artistLikedCounts.set(
+        primaryArtistId,
+        (artistLikedCounts.get(primaryArtistId) || 0) + 1,
+      )
+    }
+  }
+  const topArtistIds = Array.from(artistLikedCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 200)
+    .map(([id]) => id)
+  const artistImagesMap = await fetchArtistImagesBatch(topArtistIds, accessToken)
 
   onProgress({
     stage: 'scoring',
@@ -520,6 +636,7 @@ export async function fetchUserLibraryAndMetadata(
     savedTracks,
     topTracksMap,
     hydratedAlbumsMap,
+    artistImagesMap,
     isDemo: false,
     fetchedAt: new Date().toISOString(),
   }

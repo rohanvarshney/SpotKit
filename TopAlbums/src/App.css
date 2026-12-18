@@ -2634,6 +2634,15 @@
   color: #4ade80;
 }
 
+.artistPillAvatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  flex-shrink: 0;
+}
+
 .artistPillMeta {
   font-family: var(--mono);
   font-size: 11px;
@@ -2656,6 +2665,29 @@
   align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.artistSpotlightIdentity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.artistSpotlightAvatar {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 2px solid rgba(74, 222, 128, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 680px) {
+  .artistSpotlightAvatar {
+    width: 52px;
+    height: 52px;
+  }
 }
 
 .artistSpotlightActions {

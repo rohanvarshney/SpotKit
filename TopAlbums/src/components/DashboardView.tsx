@@ -197,8 +197,8 @@ export function DashboardView({
   )
 
   const artistGroups = useMemo(
-    () => buildArtistGroups(scoredAlbums),
-    [scoredAlbums],
+    () => buildArtistGroups(scoredAlbums, dataset.artistImagesMap),
+    [scoredAlbums, dataset.artistImagesMap],
   )
 
   const activeArtistGroup = useMemo(
@@ -1933,6 +1933,14 @@ function ArtistCatalogView({
                   className={`artistSelectPill ${isSelected ? 'active' : ''}`}
                   onClick={() => onSelectArtist(g.artistKey)}
                 >
+                  {g.artistImageUrl && (
+                    <img
+                      src={g.artistImageUrl}
+                      alt=""
+                      className="artistPillAvatar"
+                      loading="lazy"
+                    />
+                  )}
                   <span className="artistPillName">{g.artistName}</span>
                   <span className="artistPillMeta">
                     {g.albums.length} {g.albums.length === 1 ? 'alb' : 'albs'} •{' '}
@@ -1948,21 +1956,30 @@ function ArtistCatalogView({
       {/* Artist Spotlight & Extra Metadata Card */}
       <div className="card artistSpotlightCard">
         <div className="artistSpotlightHeader">
-          <div>
-            <div className="userBadgeRow">
-              <span className="heroBadge">ARTIST SPOTLIGHT</span>
-              <span className="metaBadge merged">Era {activeArtist.eraSpan}</span>
-              <span className="metaBadge noSkip">
-                Best Global #{activeArtist.bestGlobalRank}
-              </span>
+          <div className="artistSpotlightIdentity">
+            {activeArtist.artistImageUrl && (
+              <img
+                src={activeArtist.artistImageUrl}
+                alt={activeArtist.artistName}
+                className="artistSpotlightAvatar"
+              />
+            )}
+            <div>
+              <div className="userBadgeRow">
+                <span className="heroBadge">ARTIST SPOTLIGHT</span>
+                <span className="metaBadge merged">Era {activeArtist.eraSpan}</span>
+                <span className="metaBadge noSkip">
+                  Best Global #{activeArtist.bestGlobalRank}
+                </span>
+              </div>
+              <h3 className="dashTitle">{activeArtist.artistName}</h3>
+              <p className="muted">
+                {activeArtist.albums.length} qualifying{' '}
+                {activeArtist.albums.length === 1 ? 'album' : 'albums'} • Peak
+                record: <strong>{activeArtist.peakAlbum.name}</strong> (
+                {activeArtist.peakScore.toFixed(1)} pts)
+              </p>
             </div>
-            <h3 className="dashTitle">{activeArtist.artistName}</h3>
-            <p className="muted">
-              {activeArtist.albums.length} qualifying{' '}
-              {activeArtist.albums.length === 1 ? 'album' : 'albums'} • Peak
-              record: <strong>{activeArtist.peakAlbum.name}</strong> (
-              {activeArtist.peakScore.toFixed(1)} pts)
-            </p>
           </div>
           <div className="artistSpotlightActions">
             <a

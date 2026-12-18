@@ -31,10 +31,14 @@ import {
   ALBUM_CACHE_TTL_MS,
   DATASET_CACHE_TTL_MS,
   clearCachedLibraryDataset,
+  getCachedHydratedAlbums,
   getCachedLibraryDataset,
   setCachedLibraryDataset,
 } from './libraryCache'
 import {
+  DEFAULT_MAX_HYDRATE_ALBUMS,
+  fetchAlbumsBatchFull,
+  fetchArtistImagesBatch,
   fetchUserLibraryAndMetadata,
   selectCandidateAlbumIdsToHydrate,
 } from './spotifyApi'
@@ -380,9 +384,9 @@ describe('albumScorer', () => {
     ])
   })
 
-  it('caches and expires real Spotify library datasets using a 24-hour TTL and 7-day album TTL', async () => {
+  it('caches and expires real Spotify library datasets using a 24-hour TTL for both dataset and albums, and wipes both on clear', async () => {
     expect(DATASET_CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000)
-    expect(ALBUM_CACHE_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000)
+    expect(ALBUM_CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000)
     await clearCachedLibraryDataset()
     expect(await getCachedLibraryDataset()).toBeNull()
 
@@ -390,10 +394,17 @@ describe('albumScorer', () => {
       ...buildDemoLibraryDataset(),
       isDemo: false,
     }
+    const sampleAlbumId = Object.keys(realDataset.hydratedAlbumsMap)[0]
     await setCachedLibraryDataset(realDataset)
     const cached = await getCachedLibraryDataset()
     expect(cached).not.toBeNull()
     expect(cached?.savedTracks.length).toBe(realDataset.savedTracks.length)
+    expect((await getCachedHydratedAlbums([sampleAlbumId]))[sampleAlbumId]).toBeDefined()
+
+    // Clearing dataset must also wipe cached album tracklists
+    await clearCachedLibraryDataset()
+    expect(await getCachedLibraryDataset()).toBeNull()
+    expect(await getCachedHydratedAlbums([sampleAlbumId])).toEqual({})
 
     // Expired TTL should return null
     await setCachedLibraryDataset(realDataset, -1000)
@@ -1873,5 +1884,253 @@ describe('albumScorer', () => {
         expect(entry.rankByRange?.[range]).toBeGreaterThan(0)
       }
     }
+  })
+
+  it('batches GET /v1/albums?ids=... in chunks of 20, preserves restored album label, and paginates >50-track albums', async () => {
+    await clearCachedLibraryDataset()
+    const albumIds = Array.from({ length: 25 }, (_, i) => `batch-alb-${i + 1}`)
+    const batchCalls: string[][] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/albums?ids=')) {
+          const ids = new URL(url).searchParams.get('ids')?.split(',') || []
+          batchCalls.push(ids)
+          return new Response(
+            JSON.stringify({
+              albums: ids.map((id) => ({
+                id,
+                name: `Album ${id}`,
+                album_type: 'album',
+                total_tracks: id === 'batch-alb-1' ? 55 : 10,
+                release_date: '2025-02-01',
+                label: id === 'batch-alb-1' ? 'XL Recordings' : 'Indie Label',
+                images: [],
+                artists: [{ id: 'art-batch', name: 'Batch Artist' }],
+                tracks: {
+                  items: Array.from(
+                    { length: id === 'batch-alb-1' ? 50 : 10 },
+                    (_, idx) => ({
+                      id: `${id}-trk-${idx + 1}`,
+                      name: `Track ${idx + 1}`,
+                      track_number: idx + 1,
+                      disc_number: 1,
+                      duration_ms: 180000,
+                      artists: [{ id: 'art-batch', name: 'Batch Artist' }],
+                    }),
+                  ),
+                  total: id === 'batch-alb-1' ? 55 : 10,
+                  next:
+                    id === 'batch-alb-1'
+                      ? `https://api.spotify.com/v1/albums/${id}/tracks?offset=50&limit=50`
+                      : null,
+                },
+              })),
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.includes('/albums/batch-alb-1/tracks')) {
+          return new Response(
+            JSON.stringify({
+              items: Array.from({ length: 5 }, (_, idx) => ({
+                id: `batch-alb-1-trk-${51 + idx}`,
+                name: `Track ${51 + idx}`,
+                track_number: 51 + idx,
+                disc_number: 2,
+                duration_ms: 180000,
+                artists: [{ id: 'art-batch', name: 'Batch Artist' }],
+              })),
+              total: 55,
+              limit: 50,
+              offset: 50,
+              next: null,
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('Not Found', { status: 404 })
+      }),
+    )
+
+    const hydrated = await fetchAlbumsBatchFull(albumIds, 'test-token')
+    expect(batchCalls.map((c) => c.length)).toEqual([20, 5])
+    expect(Object.keys(hydrated)).toHaveLength(25)
+    expect(hydrated['batch-alb-1'].tracks.items).toHaveLength(55)
+    expect(hydrated['batch-alb-1'].label).toBe('XL Recordings')
+
+    const dataset: RawLibraryDataset = {
+      user: { id: 'u1', display_name: 'Tester' },
+      savedTracks: [
+        {
+          added_at: '2026-01-01T00:00:00Z',
+          track: {
+            id: 'batch-alb-1-trk-1',
+            name: 'Track 1',
+            track_number: 1,
+            disc_number: 1,
+            duration_ms: 180000,
+            popularity: 80,
+            artists: [{ id: 'art-batch', name: 'Batch Artist' }],
+            album: hydrated['batch-alb-1'],
+          },
+        },
+      ],
+      topTracksMap: {},
+      hydratedAlbumsMap: hydrated,
+      isDemo: false,
+      fetchedAt: new Date().toISOString(),
+    }
+    const scored = scoreAndFilterAlbums(dataset, {
+      rankingMode: 'weighted',
+      customWeights: DEFAULT_WEIGHTS,
+      minTotalTracks: 1,
+      minLikedTracks: 1,
+      fullAlbumsOnly: false,
+      deduplicateEditions: true,
+      searchQuery: '',
+    })
+    const batchAlb1 = scored.find((a) => a.albumId === 'batch-alb-1')
+    expect(batchAlb1?.label).toBe('XL Recordings')
+  })
+
+  it('falls back to single GET /v1/albums/{id} when batched GET /v1/albums?ids=... fails', async () => {
+    await clearCachedLibraryDataset()
+    const singleCalls: string[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/albums?ids=')) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        const match = url.match(/\/albums\/([^/?]+)$/)
+        if (match) {
+          const id = match[1]
+          singleCalls.push(id)
+          return new Response(
+            JSON.stringify({
+              id,
+              name: `Fallback ${id}`,
+              album_type: 'album',
+              total_tracks: 8,
+              release_date: '2025-01-01',
+              images: [],
+              artists: [{ id: 'art-fb', name: 'Fallback Artist' }],
+              tracks: {
+                items: [
+                  {
+                    id: `${id}-trk-1`,
+                    name: 'Track 1',
+                    track_number: 1,
+                    disc_number: 1,
+                    duration_ms: 180000,
+                    artists: [{ id: 'art-fb', name: 'Fallback Artist' }],
+                  },
+                ],
+                total: 8,
+                next: null,
+              },
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('Not Found', { status: 404 })
+      }),
+    )
+
+    const hydrated = await fetchAlbumsBatchFull(['fb-1', 'fb-2'], 'test-token')
+    expect(singleCalls.sort()).toEqual(['fb-1', 'fb-2'])
+    expect(hydrated['fb-1']?.name).toBe('Fallback fb-1')
+    expect(hydrated['fb-2']?.name).toBe('Fallback fb-2')
+  })
+
+  it('raises default candidate hydration cap to 600 albums', () => {
+    expect(DEFAULT_MAX_HYDRATE_ALBUMS).toBe(600)
+    const savedTracks = Array.from({ length: 260 }, (_, i) => ({
+      added_at: '2026-01-01T00:00:00Z',
+      track: {
+        id: `cap-trk-${i + 1}`,
+        name: `Track ${i + 1}`,
+        track_number: 1,
+        disc_number: 1,
+        duration_ms: 180000,
+        popularity: 60,
+        artists: [{ id: `cap-art-${i + 1}`, name: `Artist ${i + 1}` }],
+        album: {
+          id: `cap-alb-${i + 1}`,
+          name: `Album ${i + 1}`,
+          album_type: 'album' as const,
+          total_tracks: 10,
+          release_date: '2025-01-01',
+          images: [],
+          artists: [{ id: `cap-art-${i + 1}`, name: `Artist ${i + 1}` }],
+        },
+      },
+    }))
+
+    const selected = selectCandidateAlbumIdsToHydrate(savedTracks)
+    expect(selected.length).toBe(260)
+  })
+
+  it('batches GET /v1/artists?ids=... in chunks of 50, degrades gracefully on error, and populates artistImageUrl', async () => {
+    const artistIds = Array.from({ length: 55 }, (_, i) => `art-${i + 1}`)
+    const batchCalls: string[][] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/artists?ids=')) {
+          const ids = new URL(url).searchParams.get('ids')?.split(',') || []
+          batchCalls.push(ids)
+          if (batchCalls.length === 2) {
+            return new Response('Server Error', { status: 500 })
+          }
+          return new Response(
+            JSON.stringify({
+              artists: ids.map((id) => ({
+                id,
+                images: [
+                  { url: `https://img.example/${id}-lg.jpg` },
+                  { url: `https://img.example/${id}-md.jpg` },
+                ],
+              })),
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('Not Found', { status: 404 })
+      }),
+    )
+
+    const imagesMap = await fetchArtistImagesBatch(artistIds, 'test-token')
+    expect(batchCalls.map((c) => c.length)).toEqual([50, 5])
+    expect(imagesMap['art-1']).toBe('https://img.example/art-1-md.jpg')
+    expect(imagesMap['art-50']).toBe('https://img.example/art-50-md.jpg')
+    // Second batch failed gracefully without throwing
+    expect(imagesMap['art-51']).toBeUndefined()
+
+    const demo = buildDemoLibraryDataset()
+    const scored = scoreAndFilterAlbums(demo, {
+      rankingMode: 'weighted',
+      customWeights: DEFAULT_WEIGHTS,
+      minTotalTracks: 1,
+      minLikedTracks: 1,
+      fullAlbumsOnly: false,
+      deduplicateEditions: true,
+      searchQuery: '',
+    })
+    const firstArtistId = scored[0].artists[0].id
+    const groups = buildArtistGroups(scored, {
+      [firstArtistId]: 'https://img.example/artist-portrait.jpg',
+    })
+    const matchedGroup = groups.find((g) => g.artistId === firstArtistId)
+    expect(matchedGroup?.artistImageUrl).toBe(
+      'https://img.example/artist-portrait.jpg',
+    )
   })
 })

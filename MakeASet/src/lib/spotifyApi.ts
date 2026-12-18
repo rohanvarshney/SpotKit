@@ -173,7 +173,7 @@ async function fetchPlaylistTracks(
     const msg = err instanceof Error ? err.message : String(err)
     if (msg.includes('(404)')) {
       throw new Error(
-        'Could not load that playlist (404). Make sure the URL is a valid public user playlist (Spotify editorial playlists starting with "37i9..." are often blocked by Spotify in Dev Mode).',
+        'Could not load that playlist (404). Make sure the URL is a valid public user playlist (Spotify editorial playlists starting with "37i9..." are often blocked by Spotify in Personal Tier).',
       )
     }
     if (msg.includes('(403)')) {
@@ -513,7 +513,7 @@ export async function fetchAndAnalyzeCrate(options: {
       if (msg.includes('(403)') || msg.includes('(401)') || msg.includes('(404)')) {
         spotifyAudioFeaturesBlocked = true
         pushLog(
-          'Spotify /audio-features restricted in Dev Mode — switching to public metadata lookup & harmonic estimator',
+          'Spotify /audio-features restricted in Personal Tier — switching to public metadata lookup & harmonic estimator',
         )
       }
     }

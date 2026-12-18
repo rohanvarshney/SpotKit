@@ -611,6 +611,7 @@ export function scoreAndFilterAlbums(
       primaryArtist,
       releaseDate: primaryAlbum.release_date || '',
       releaseYear: (primaryAlbum.release_date || '').slice(0, 4) || '—',
+      label: hydrated?.label || undefined,
       coverUrl,
       fallbackCoverUrl,
       spotifyUrl:
