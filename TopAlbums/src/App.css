@@ -768,29 +768,107 @@
   gap: 14px;
 }
 
-.songsControlsCard {
-  padding: 18px 20px;
+.songsWindowBar {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.songsControlsTop {
-  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-end;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.songsSearchBox {
-  min-width: 260px;
-  max-width: 360px;
-  flex: 1;
+.songsWindowMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.songsWindowMeta strong {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.songsWindowDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #4ade80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.55);
+  flex-shrink: 0;
 }
 
 .songsListCard {
-  padding: 10px 14px;
+  padding: 12px 14px;
+}
+
+.songsListToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 2px 2px 12px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.songsFilterChips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.songFilterChip {
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 650;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.songFilterChip:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.songFilterChip.active {
+  background: rgba(30, 215, 96, 0.16);
+  border-color: rgba(74, 222, 128, 0.42);
+  color: #4ade80;
+}
+
+.songsSearchBox {
+  min-width: 220px;
+  max-width: 280px;
+  flex: 1;
+}
+
+.songsInlineEmpty {
+  padding: 28px 16px;
+  text-align: center;
+}
+
+.songsInlineEmpty h3 {
+  font-size: 16px;
+  font-weight: 750;
+  margin-bottom: 4px;
+}
+
+@media (max-width: 760px) {
+  .songsSearchBox {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    flex: 1 1 100%;
+  }
 }
 
 .songsList {
@@ -884,6 +962,20 @@
   text-decoration: underline;
 }
 
+.songLikedIcon {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.songLikedIcon.liked {
+  color: #4ade80;
+}
+
+.songLikedIcon.unliked {
+  color: rgba(255, 255, 255, 0.28);
+}
+
 .songMetaLine {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.65);
@@ -913,11 +1005,19 @@
   text-overflow: ellipsis;
 }
 
+.songYear {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.42);
+  flex-shrink: 0;
+}
+
 .songRanges {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .songRangePill {
@@ -928,13 +1028,35 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.72);
 }
 
-.songRangePill.current {
-  background: rgba(30, 215, 96, 0.16);
-  border-color: rgba(74, 222, 128, 0.35);
+.songRangePill.current,
+.songRangePill.activePulse,
+.songRangePill.deltaUp {
+  background: rgba(30, 215, 96, 0.14);
+  border-color: rgba(74, 222, 128, 0.34);
   color: #4ade80;
+}
+
+.songRangePill.fresh {
+  background: rgba(168, 85, 247, 0.16);
+  border-color: rgba(192, 132, 252, 0.34);
+  color: #d8b4fe;
+}
+
+.songRangePill.deltaDown {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.songRangePill.mutedPill {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.42);
+  font-family: inherit;
+  font-weight: 600;
 }
 
 .songRight {
@@ -1011,10 +1133,48 @@
   border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
+.kpiCardInteractive {
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  width: 100%;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.kpiCardInteractive:hover:not(:disabled) {
+  border-color: rgba(250, 204, 21, 0.42);
+  background: rgba(250, 204, 21, 0.07);
+}
+
+.kpiCardInteractive:focus-visible {
+  outline: 2px solid #4ade80;
+  outline-offset: 2px;
+}
+
+.kpiCardInteractive.activeFilter {
+  border-color: rgba(250, 204, 21, 0.65);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.kpiCardInteractive:disabled {
+  cursor: default;
+  opacity: 0.92;
+}
+
 .kpiValue {
   font-size: 26px;
   font-weight: 850;
   font-family: var(--mono);
+}
+
+.kpiValue.kpiValueText {
+  font-family: inherit;
+  font-size: 22px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kpiValue.accentGreen {
@@ -1025,12 +1185,22 @@
   color: #c084fc;
 }
 
+.kpiValue.accentAmber {
+  color: #fde047;
+}
+
 .kpiLabel {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.72);
   margin-top: 4px;
   display: flex;
   align-items: center;
+}
+
+.kpiSub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 3px;
 }
 
 /* Controls Card */

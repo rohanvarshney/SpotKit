@@ -97,6 +97,88 @@ const RANGE_LABELS: Record<string, string> = {
   long_term: 'All-time',
 }
 
+type SongFilterChip =
+  | 'all'
+  | 'evergreen'
+  | 'active'
+  | 'archive'
+  | 'fresh'
+  | 'climbers'
+  | 'unliked'
+
+const TOP_SONG_WINDOWS: {
+  id: TopTrackTimeRange
+  label: string
+  shortLabel: string
+  subtitle: string
+  narrative: string
+}[] = [
+  {
+    id: 'long_term',
+    label: 'All-Time',
+    shortLabel: 'All-Time',
+    subtitle: 'Several years of listening',
+    narrative:
+      'Your enduring favorites — see which all-time tracks are still spinning today.',
+  },
+  {
+    id: 'medium_term',
+    label: 'Last 6 Months',
+    shortLabel: '6 Months',
+    subtitle: 'Roughly past 180 days',
+    narrative:
+      'Your recent era — see what climbed from All-Time and what carried into the last 4 weeks.',
+  },
+  {
+    id: 'short_term',
+    label: 'Last 4 Weeks',
+    shortLabel: '4 Weeks',
+    subtitle: 'Past ~28 days of listening',
+    narrative:
+      'What is dominating right now — track fresh arrivals, climbers, and all-time staples.',
+  },
+]
+
+function extractReleaseYear(releaseDate?: string): number | null {
+  if (!releaseDate) return null
+  const match = /^(\d{4})/.exec(releaseDate.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  if (!Number.isFinite(year) || year < 1900 || year > 2100) return null
+  return year
+}
+
+interface RankedSongItem {
+  entry: UserTopTrackEntry
+  rank: number
+  track: SpotifyTrackFull | undefined
+  isLiked: boolean
+  releaseYear: number | null
+  isEvergreen: boolean
+}
+
+interface SongWindowData {
+  countsByRange: Record<TopTrackTimeRange, number>
+  rankedSongs: RankedSongItem[]
+  total: number
+  evergreenCount: number
+  stillInRotationCount: number
+  allTimeOnlyCount: number
+  holdingInto4wCount: number
+  fromAllTimeCount: number
+  newVsAllTimeCount: number
+  freshArrivalsCount: number
+  climbersCount: number
+  topArtistName: string | null
+  topArtistCount: number
+  uniqueArtistCount: number
+  medianYear: number | null
+  minYear: number | null
+  maxYear: number | null
+  likedCount: number
+  unlikedCount: number
+}
+
 interface InfoTooltipProps {
   title: string
   body: string
@@ -176,6 +258,156 @@ export function DashboardView({
   const isMobileDevice = useMemo(() => isMobileSaveToPhotosDevice(), [])
   const [mobileSavePreview, setMobileSavePreview] =
     useState<MobileSavePreviewData | null>(null)
+  const [songTimeRange, setSongTimeRange] =
+    useState<TopTrackTimeRange>('long_term')
+  const [songFilterChip, setSongFilterChip] = useState<SongFilterChip>('all')
+
+  const handleSelectSongTimeRange = (next: TopTrackTimeRange) => {
+    setSongTimeRange(next)
+    setSongFilterChip('all')
+  }
+
+  const activeSongWindowMeta =
+    TOP_SONG_WINDOWS.find((w) => w.id === songTimeRange) ?? TOP_SONG_WINDOWS[0]
+
+  const songWindowData: SongWindowData = useMemo(() => {
+    const byId = new Map<string, SpotifyTrackFull>()
+    const likedIds = new Set<string>()
+    for (const item of dataset.savedTracks) {
+      if (!item.track?.id) continue
+      likedIds.add(item.track.id)
+      byId.set(item.track.id, item.track)
+    }
+
+    const countsByRange: Record<TopTrackTimeRange, number> = {
+      long_term: 0,
+      medium_term: 0,
+      short_term: 0,
+    }
+    for (const entry of Object.values(dataset.topTracksMap)) {
+      for (const r of entry.ranges) {
+        countsByRange[r] += 1
+      }
+    }
+
+    const rankedSongs: RankedSongItem[] = []
+    for (const entry of Object.values(dataset.topTracksMap)) {
+      if (!entry.ranges.includes(songTimeRange)) continue
+      const rank = entry.rankByRange?.[songTimeRange] ?? entry.bestRank
+      const track = entry.track ?? byId.get(entry.trackId)
+      const isLiked = likedIds.has(entry.trackId)
+      const releaseYear = extractReleaseYear(track?.album.release_date)
+      const isEvergreen =
+        entry.ranges.includes('long_term') &&
+        entry.ranges.includes('medium_term') &&
+        entry.ranges.includes('short_term')
+      rankedSongs.push({
+        entry,
+        rank,
+        track,
+        isLiked,
+        releaseYear,
+        isEvergreen,
+      })
+    }
+
+    rankedSongs.sort((a, b) => a.rank - b.rank)
+
+    const total = rankedSongs.length
+    let evergreenCount = 0
+    let stillInRotationCount = 0
+    let holdingInto4wCount = 0
+    let fromAllTimeCount = 0
+    let freshArrivalsCount = 0
+    let climbersCount = 0
+    let likedCount = 0
+    const years: number[] = []
+    const artistStats = new Map<
+      string,
+      { displayName: string; count: number; bestRank: number }
+    >()
+
+    for (const item of rankedSongs) {
+      const { entry, rank, track, isLiked, releaseYear, isEvergreen } = item
+      if (isEvergreen) evergreenCount += 1
+      if (
+        entry.ranges.includes('medium_term') ||
+        entry.ranges.includes('short_term')
+      ) {
+        stillInRotationCount += 1
+      }
+      if (entry.ranges.includes('short_term')) {
+        holdingInto4wCount += 1
+      }
+      if (entry.ranges.includes('long_term')) {
+        fromAllTimeCount += 1
+      }
+      if (
+        !entry.ranges.includes('medium_term') &&
+        !entry.ranges.includes('long_term')
+      ) {
+        freshArrivalsCount += 1
+      }
+      const prevRank =
+        entry.rankByRange?.medium_term ?? entry.rankByRange?.long_term
+      if (prevRank !== undefined && prevRank > rank) {
+        climbersCount += 1
+      }
+      if (isLiked) likedCount += 1
+      if (releaseYear !== null) years.push(releaseYear)
+
+      const rawArtist =
+        track?.artists[0]?.name || entry.primaryArtistName || ''
+      const artistKey = rawArtist.trim().toLowerCase()
+      if (artistKey) {
+        const prev = artistStats.get(artistKey)
+        if (!prev) {
+          artistStats.set(artistKey, {
+            displayName: rawArtist.trim(),
+            count: 1,
+            bestRank: rank,
+          })
+        } else {
+          prev.count += 1
+          if (rank < prev.bestRank) prev.bestRank = rank
+        }
+      }
+    }
+
+    const sortedArtists = Array.from(artistStats.values()).sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count
+      return a.bestRank - b.bestRank
+    })
+    const topArtist = sortedArtists[0] ?? null
+
+    years.sort((a, b) => a - b)
+    const medianYear =
+      years.length > 0 ? years[Math.floor(years.length / 2)] : null
+    const minYear = years.length > 0 ? years[0] : null
+    const maxYear = years.length > 0 ? years[years.length - 1] : null
+
+    return {
+      countsByRange,
+      rankedSongs,
+      total,
+      evergreenCount,
+      stillInRotationCount,
+      allTimeOnlyCount: Math.max(0, total - stillInRotationCount),
+      holdingInto4wCount,
+      fromAllTimeCount,
+      newVsAllTimeCount: Math.max(0, total - fromAllTimeCount),
+      freshArrivalsCount,
+      climbersCount,
+      topArtistName: topArtist?.displayName ?? null,
+      topArtistCount: topArtist?.count ?? 0,
+      uniqueArtistCount: artistStats.size,
+      medianYear,
+      minYear,
+      maxYear,
+      likedCount,
+      unlikedCount: Math.max(0, total - likedCount),
+    }
+  }, [dataset.topTracksMap, dataset.savedTracks, songTimeRange])
 
   const options: FilterAndSortOptions = useMemo(
     () => ({
@@ -446,7 +678,7 @@ export function DashboardView({
             </div>
             <h2 className="dashTitle">
               {topSection === 'songs'
-                ? 'Your Top Songs by Time Window'
+                ? 'Your Top Songs'
                 : topSection === 'artists'
                   ? 'Your Top Artists by Liked Songs'
                   : (
@@ -461,7 +693,7 @@ export function DashboardView({
             </h2>
             <p className="muted">
               {topSection === 'songs'
-                ? 'Your Top 50 most-streamed Spotify tracks across All-Time, Last 6 Months, and Last 4 Weeks.'
+                ? activeSongWindowMeta.narrative
                 : topSection === 'artists'
                   ? "Ranked by how many songs you've liked from each artist across your entire Spotify library. Click any artist to explore their liked songs and albums."
                   : 'Ranked by proportion of liked tracks, album depth, and your most played Spotify Top Tracks. Click any album to inspect liked vs. unliked songs.'}
@@ -511,8 +743,163 @@ export function DashboardView({
           </div>
         </div>
 
+        {/* Promoted Time Window Switcher (Songs) */}
+        {topSection === 'songs' && (
+          <div className="songsWindowBar">
+            <div
+              className="segmented"
+              role="tablist"
+              aria-label="Spotify time window"
+            >
+              {TOP_SONG_WINDOWS.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={songTimeRange === w.id}
+                  className={`segBtn ${songTimeRange === w.id ? 'active' : ''}`}
+                  onClick={() => handleSelectSongTimeRange(w.id)}
+                >
+                  {w.label} ({songWindowData.countsByRange[w.id]})
+                </button>
+              ))}
+            </div>
+            <div className="songsWindowMeta">
+              <span className="songsWindowDot" aria-hidden="true" />
+              <span>
+                <strong>{activeSongWindowMeta.label}</strong> (
+                {activeSongWindowMeta.subtitle})
+              </span>
+              <InfoTooltip
+                title="Spotify Top Tracks Time Windows"
+                body="Spotify computes your Top 50 most-streamed tracks across three windows: All-Time (several years), Last 6 Months, and Last 4 Weeks. Switching windows recalculates every stat and trajectory badge below."
+              />
+            </div>
+          </div>
+        )}
+
         {/* Summary KPI Strip */}
-        {topSection === 'artists' ? (
+        {topSection === 'songs' ? (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue accentGreen">
+                {songWindowData.total === 0
+                  ? '0'
+                  : songTimeRange === 'long_term'
+                    ? `${songWindowData.stillInRotationCount} / ${songWindowData.total}`
+                    : songTimeRange === 'medium_term'
+                      ? `${songWindowData.holdingInto4wCount} / ${songWindowData.total}`
+                      : `${songWindowData.freshArrivalsCount} / ${songWindowData.total}`}
+              </div>
+              <div className="kpiLabel">
+                {songTimeRange === 'long_term' ? (
+                  <>
+                    Still in Rotation
+                    <InfoTooltip
+                      title="Still in Rotation"
+                      body="All-Time Top 50 tracks that also appear in your Last 6 Months or Last 4 Weeks."
+                    />
+                  </>
+                ) : songTimeRange === 'medium_term' ? (
+                  <>
+                    Holding into 4 Weeks
+                    <InfoTooltip
+                      title="Holding into 4 Weeks"
+                      body="Last 6 Months tracks that remain in your Last 4 Weeks Top 50."
+                    />
+                  </>
+                ) : (
+                  <>
+                    Fresh Arrivals
+                    <InfoTooltip
+                      title="Fresh Arrivals"
+                      body="Tracks in your Last 4 Weeks Top 50 that did not appear in Last 6 Months or All-Time."
+                    />
+                  </>
+                )}
+              </div>
+              <div className="kpiSub">
+                {songWindowData.total === 0
+                  ? 'No tracks in window'
+                  : songTimeRange === 'long_term'
+                    ? `${Math.round((songWindowData.stillInRotationCount / songWindowData.total) * 100)}% also in 6m or 4w · ${songWindowData.evergreenCount} in all 3`
+                    : songTimeRange === 'medium_term'
+                      ? `${Math.round((songWindowData.holdingInto4wCount / songWindowData.total) * 100)}% still in 4w · ${songWindowData.fromAllTimeCount} from All-Time`
+                      : `${Math.round((songWindowData.freshArrivalsCount / songWindowData.total) * 100)}% new vs 6m & All-Time`}
+              </div>
+            </div>
+
+            <div className="kpiCard">
+              <div
+                className="kpiValue kpiValueText"
+                title={songWindowData.topArtistName || undefined}
+              >
+                {songWindowData.topArtistName || '—'}
+              </div>
+              <div className="kpiLabel">
+                Top Artist ({activeSongWindowMeta.shortLabel})
+              </div>
+              <div className="kpiSub">
+                {songWindowData.total > 0
+                  ? `${songWindowData.topArtistCount} ${songWindowData.topArtistCount === 1 ? 'track' : 'tracks'} · ${songWindowData.uniqueArtistCount} unique ${songWindowData.uniqueArtistCount === 1 ? 'artist' : 'artists'}`
+                  : 'No tracks in window'}
+              </div>
+            </div>
+
+            <div className="kpiCard">
+              <div className="kpiValue accentPurple">
+                {songWindowData.medianYear ?? '—'}
+              </div>
+              <div className="kpiLabel">
+                Median Release Year
+                <InfoTooltip
+                  title="Listening Era"
+                  body={`Median album release year across your ${activeSongWindowMeta.label} Top ${songWindowData.total || 50} tracks.`}
+                />
+              </div>
+              <div className="kpiSub">
+                {songWindowData.minYear && songWindowData.maxYear
+                  ? songWindowData.minYear === songWindowData.maxYear
+                    ? `All released in ${songWindowData.minYear}`
+                    : `Spans ${songWindowData.minYear}–${songWindowData.maxYear}`
+                  : 'Release dates unavailable'}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className={`kpiCard kpiCardInteractive ${songFilterChip === 'unliked' ? 'activeFilter' : ''}`}
+              disabled={
+                songWindowData.unlikedCount === 0 &&
+                songFilterChip !== 'unliked'
+              }
+              onClick={() =>
+                setSongFilterChip((prev) =>
+                  prev === 'unliked' ? 'all' : 'unliked',
+                )
+              }
+              title={
+                songWindowData.unlikedCount > 0
+                  ? 'Click to filter to tracks not yet in your Liked Songs'
+                  : 'All tracks in this window are saved in your Liked Songs'
+              }
+            >
+              <div className="kpiValue accentAmber">
+                {songWindowData.total === 0
+                  ? '0'
+                  : `${songWindowData.likedCount} / ${songWindowData.total}`}
+              </div>
+              <div className="kpiLabel">Saved to Liked Songs</div>
+              <div className="kpiSub">
+                {songWindowData.total === 0
+                  ? 'No tracks in window'
+                  : songWindowData.unlikedCount > 0
+                    ? `${songWindowData.unlikedCount} unliked · ${songFilterChip === 'unliked' ? 'showing unliked' : 'click to filter'}`
+                    : '100% saved in your library'}
+              </div>
+            </button>
+          </div>
+        ) : topSection === 'artists' ? (
           <div className="kpiGrid">
             <div className="kpiCard">
               <div className="kpiValue">
@@ -905,7 +1292,13 @@ export function DashboardView({
 
       {/* Results Area */}
       {topSection === 'songs' ? (
-        <TopSongsView dataset={dataset} onRefreshLibrary={onRefreshLibrary} />
+        <TopSongsView
+          timeRange={songTimeRange}
+          filterChip={songFilterChip}
+          onChangeFilterChip={setSongFilterChip}
+          windowData={songWindowData}
+          onRefreshLibrary={onRefreshLibrary}
+        />
       ) : topSection === 'artists' ? (
         selectedArtist ? (
           <ArtistDetailView
@@ -3155,139 +3548,137 @@ function MobileSaveImageModal({ preview, onClose }: MobileSaveImageModalProps) {
   )
 }
 
-const TOP_SONG_WINDOWS: {
-  id: TopTrackTimeRange
-  label: string
-  subtitle: string
-}[] = [
-  { id: 'long_term', label: 'All-Time', subtitle: 'Several years of listening' },
-  { id: 'medium_term', label: 'Last 6 Months', subtitle: 'Medium-term rotation' },
-  { id: 'short_term', label: 'Last 4 Weeks', subtitle: 'Recent heavy rotation' },
-]
-
 function TopSongsView({
-  dataset,
+  timeRange,
+  filterChip,
+  onChangeFilterChip,
+  windowData,
   onRefreshLibrary,
 }: {
-  dataset: RawLibraryDataset
+  timeRange: TopTrackTimeRange
+  filterChip: SongFilterChip
+  onChangeFilterChip: (chip: SongFilterChip) => void
+  windowData: SongWindowData
   onRefreshLibrary?: () => void
 }) {
-  const [timeRange, setTimeRange] = useState<TopTrackTimeRange>('long_term')
   const [songQuery, setSongQuery] = useState<string>('')
-
-  const savedLookup = useMemo(() => {
-    const byId = new Map<string, SpotifyTrackFull>()
-    const likedIds = new Set<string>()
-    for (const item of dataset.savedTracks) {
-      if (!item.track?.id) continue
-      likedIds.add(item.track.id)
-      byId.set(item.track.id, item.track)
-    }
-    return { byId, likedIds }
-  }, [dataset.savedTracks])
-
-  const countsByRange = useMemo(() => {
-    const counts: Record<TopTrackTimeRange, number> = {
-      long_term: 0,
-      medium_term: 0,
-      short_term: 0,
-    }
-    for (const entry of Object.values(dataset.topTracksMap)) {
-      for (const r of entry.ranges) {
-        counts[r] += 1
-      }
-    }
-    return counts
-  }, [dataset.topTracksMap])
-
-  const rankedSongs = useMemo(() => {
-    const items: {
-      entry: UserTopTrackEntry
-      rank: number
-      track: SpotifyTrackFull | undefined
-      isLiked: boolean
-    }[] = []
-
-    for (const entry of Object.values(dataset.topTracksMap)) {
-      if (!entry.ranges.includes(timeRange)) continue
-      const rank = entry.rankByRange?.[timeRange] ?? entry.bestRank
-      const track = entry.track ?? savedLookup.byId.get(entry.trackId)
-      const isLiked = savedLookup.likedIds.has(entry.trackId)
-      items.push({ entry, rank, track, isLiked })
-    }
-
-    items.sort((a, b) => a.rank - b.rank)
-
-    const q = songQuery.trim().toLowerCase()
-    if (!q) return items
-
-    return items.filter(({ entry, track }) => {
-      const title = (track?.name ?? entry.normalizedTitle).toLowerCase()
-      const artists = (
-        track?.artists.map((a) => a.name).join(', ') ?? entry.primaryArtistName
-      ).toLowerCase()
-      const albumName = (track?.album.name ?? '').toLowerCase()
-      return title.includes(q) || artists.includes(q) || albumName.includes(q)
-    })
-  }, [dataset.topTracksMap, timeRange, songQuery, savedLookup])
 
   const activeWindowMeta =
     TOP_SONG_WINDOWS.find((w) => w.id === timeRange) ?? TOP_SONG_WINDOWS[0]
 
-  return (
-    <div className="songsViewWrap">
-      <div className="card songsControlsCard">
-        <div className="songsControlsTop">
-          <div className="controlGroup">
-            <span className="controlHeading">
-              Spotify Time Window
-              <InfoTooltip
-                title="Spotify Top Tracks Time Windows"
-                body="Spotify provides your Top 50 most-played tracks across three time windows: All-Time, Last 6 Months, and Last 4 Weeks."
-              />
-            </span>
-            <div className="segmented" role="tablist" aria-label="Time window">
-              {TOP_SONG_WINDOWS.map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={timeRange === w.id}
-                  className={`segBtn ${timeRange === w.id ? 'active' : ''}`}
-                  onClick={() => setTimeRange(w.id)}
-                >
-                  {w.label} ({countsByRange[w.id]})
-                </button>
-              ))}
-            </div>
-          </div>
+  const filterChips: { id: SongFilterChip; label: string }[] = useMemo(() => {
+    if (timeRange === 'long_term') {
+      return [
+        { id: 'all', label: `All (${windowData.total})` },
+        { id: 'evergreen', label: `Evergreen (${windowData.evergreenCount})` },
+        {
+          id: 'active',
+          label: `Still Active (${windowData.stillInRotationCount})`,
+        },
+        {
+          id: 'archive',
+          label: `All-Time Only (${windowData.allTimeOnlyCount})`,
+        },
+        { id: 'unliked', label: `Not Liked (${windowData.unlikedCount})` },
+      ]
+    }
+    if (timeRange === 'medium_term') {
+      return [
+        { id: 'all', label: `All (${windowData.total})` },
+        { id: 'evergreen', label: `Evergreen (${windowData.evergreenCount})` },
+        {
+          id: 'active',
+          label: `Still in 4w (${windowData.holdingInto4wCount})`,
+        },
+        {
+          id: 'fresh',
+          label: `New vs All-Time (${windowData.newVsAllTimeCount})`,
+        },
+        { id: 'unliked', label: `Not Liked (${windowData.unlikedCount})` },
+      ]
+    }
+    return [
+      { id: 'all', label: `All (${windowData.total})` },
+      {
+        id: 'fresh',
+        label: `Fresh Arrivals (${windowData.freshArrivalsCount})`,
+      },
+      { id: 'climbers', label: `Climbing ↑ (${windowData.climbersCount})` },
+      { id: 'evergreen', label: `Evergreen (${windowData.evergreenCount})` },
+      { id: 'unliked', label: `Not Liked (${windowData.unlikedCount})` },
+    ]
+  }, [timeRange, windowData])
 
-          <input
-            type="search"
-            className="input songsSearchBox"
-            placeholder="Filter songs by title, artist, or album…"
-            value={songQuery}
-            onChange={(e) => setSongQuery(e.target.value)}
-          />
-        </div>
-        <div className="muted" style={{ fontSize: 12 }}>
-          Showing <strong>{activeWindowMeta.label}</strong> ({activeWindowMeta.subtitle})
-        </div>
-      </div>
+  const filteredSongs = useMemo(() => {
+    const q = songQuery.trim().toLowerCase()
+    return windowData.rankedSongs.filter(
+      ({ entry, rank, track, isLiked, isEvergreen }) => {
+        if (filterChip === 'evergreen' && !isEvergreen) return false
+        if (filterChip === 'unliked' && isLiked) return false
+        if (filterChip === 'active') {
+          if (
+            timeRange === 'long_term' &&
+            !entry.ranges.includes('medium_term') &&
+            !entry.ranges.includes('short_term')
+          ) {
+            return false
+          }
+          if (
+            timeRange === 'medium_term' &&
+            !entry.ranges.includes('short_term')
+          ) {
+            return false
+          }
+        }
+        if (
+          filterChip === 'archive' &&
+          (entry.ranges.includes('medium_term') ||
+            entry.ranges.includes('short_term'))
+        ) {
+          return false
+        }
+        if (filterChip === 'fresh') {
+          if (
+            timeRange === 'short_term' &&
+            (entry.ranges.includes('medium_term') ||
+              entry.ranges.includes('long_term'))
+          ) {
+            return false
+          }
+          if (
+            timeRange === 'medium_term' &&
+            entry.ranges.includes('long_term')
+          ) {
+            return false
+          }
+        }
+        if (filterChip === 'climbers') {
+          const prevRank =
+            entry.rankByRange?.medium_term ?? entry.rankByRange?.long_term
+          if (prevRank === undefined || !(prevRank > rank)) return false
+        }
 
-      {rankedSongs.length === 0 ? (
+        if (!q) return true
+        const title = (track?.name ?? entry.normalizedTitle).toLowerCase()
+        const artists = (
+          track?.artists.map((a) => a.name).join(', ') ?? entry.primaryArtistName
+        ).toLowerCase()
+        const albumName = (track?.album.name ?? '').toLowerCase()
+        return title.includes(q) || artists.includes(q) || albumName.includes(q)
+      },
+    )
+  }, [windowData.rankedSongs, filterChip, timeRange, songQuery])
+
+  if (windowData.rankedSongs.length === 0) {
+    return (
+      <div className="songsViewWrap">
         <div className="card emptyState">
-          <h3>
-            {songQuery.trim()
-              ? `No songs match "${songQuery.trim()}"`
-              : `No Top Songs found for ${activeWindowMeta.label}`}
-          </h3>
+          <h3>No Top Songs found for {activeWindowMeta.label}</h3>
           <p className="muted">
-            {songQuery.trim()
-              ? 'Try clearing your search filter or switching time windows.'
-              : 'Try switching to another time window or refreshing your library to sync the latest Top Tracks from Spotify.'}
+            Try switching to another time window or refreshing your library to
+            sync the latest Top Tracks from Spotify.
           </p>
-          {!songQuery.trim() && onRefreshLibrary && (
+          {onRefreshLibrary && (
             <button
               type="button"
               className="button small"
@@ -3298,10 +3689,65 @@ function TopSongsView({
             </button>
           )}
         </div>
-      ) : (
-        <div className="card songsListCard">
+      </div>
+    )
+  }
+
+  return (
+    <div className="songsViewWrap">
+      <div className="card songsListCard">
+        <div className="songsListToolbar">
+          <div
+            className="songsFilterChips"
+            role="group"
+            aria-label="Filter songs by time status"
+          >
+            {filterChips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className={`songFilterChip ${filterChip === chip.id ? 'active' : ''}`}
+                onClick={() => onChangeFilterChip(chip.id)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="search"
+            className="input songsSearchBox"
+            placeholder={`Filter ${activeWindowMeta.shortLabel} songs…`}
+            value={songQuery}
+            onChange={(e) => setSongQuery(e.target.value)}
+          />
+        </div>
+
+        {filteredSongs.length === 0 ? (
+          <div className="songsInlineEmpty">
+            <h3>
+              {songQuery.trim()
+                ? `No songs match "${songQuery.trim()}"`
+                : `No songs in this filter for ${activeWindowMeta.label}`}
+            </h3>
+            <p className="muted">
+              Try clearing your search or switching back to All.
+            </p>
+            <button
+              type="button"
+              className="button secondary small"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                setSongQuery('')
+                onChangeFilterChip('all')
+              }}
+            >
+              Reset filters
+            </button>
+          </div>
+        ) : (
           <div className="songsList">
-            {rankedSongs.map(({ entry, rank, track, isLiked }) => {
+            {filteredSongs.map(({ entry, rank, track, isLiked, releaseYear }) => {
               const title = track?.name ?? entry.normalizedTitle
               const artistNames =
                 track?.artists.map((a) => a.name).join(', ') ||
@@ -3312,6 +3758,24 @@ function TopSongsView({
               const fallbackCoverUrl =
                 track?.album.images?.[track.album.images.length - 1]?.url
               const spotifyUrl = track?.external_urls?.spotify
+              const otherRanges = (
+                ['long_term', 'medium_term', 'short_term'] as TopTrackTimeRange[]
+              ).filter((r) => r !== timeRange && entry.ranges.includes(r))
+
+              const deltaAgainstRef =
+                timeRange === 'short_term' &&
+                entry.rankByRange?.medium_term !== undefined
+                  ? entry.rankByRange.medium_term - rank
+                  : timeRange === 'medium_term' &&
+                      entry.rankByRange?.long_term !== undefined
+                    ? entry.rankByRange.long_term - rank
+                    : null
+              const deltaRefLabel =
+                timeRange === 'short_term' ? 'Last 6 Months' : 'All-Time'
+              const deltaRefRank =
+                timeRange === 'short_term'
+                  ? entry.rankByRange?.medium_term
+                  : entry.rankByRange?.long_term
 
               return (
                 <div key={entry.trackId} className="songRow">
@@ -3359,9 +3823,21 @@ function TopSongsView({
                       ) : (
                         <span className="songTitleText">{title}</span>
                       )}
-                      {isLiked && (
-                        <span className="metaBadge noSkip">♥ Liked</span>
-                      )}
+                      <span
+                        className={`songLikedIcon ${isLiked ? 'liked' : 'unliked'}`}
+                        title={
+                          isLiked
+                            ? 'In your Liked Songs'
+                            : 'Not yet in your Liked Songs'
+                        }
+                        aria-label={
+                          isLiked
+                            ? 'In your Liked Songs'
+                            : 'Not in your Liked Songs'
+                        }
+                      >
+                        {isLiked ? '♥' : '♡'}
+                      </span>
                     </div>
                     <div className="songMetaLine">
                       <span className="songArtists">{artistNames}</span>
@@ -3371,24 +3847,52 @@ function TopSongsView({
                           <span className="songAlbum">{albumName}</span>
                         </>
                       )}
+                      {releaseYear !== null && (
+                        <>
+                          <span className="songMetaDot">•</span>
+                          <span className="songYear">{releaseYear}</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
                   <div className="songRanges">
-                    {(['long_term', 'medium_term', 'short_term'] as TopTrackTimeRange[])
-                      .filter((r) => entry.ranges.includes(r))
-                      .map((r) => {
-                        const rRank = entry.rankByRange?.[r]
-                        return (
-                          <span
-                            key={r}
-                            className={`songRangePill ${r === timeRange ? 'current' : ''}`}
-                          >
-                            {RANGE_LABELS[r]}
-                            {rRank ? ` #${rRank}` : ''}
-                          </span>
-                        )
-                      })}
+                    {timeRange === 'short_term' && otherRanges.length === 0 && (
+                      <span className="songRangePill fresh">✦ Fresh arrival</span>
+                    )}
+                    {timeRange === 'medium_term' &&
+                      !entry.ranges.includes('long_term') && (
+                        <span className="songRangePill fresh">
+                          New vs All-time
+                        </span>
+                      )}
+                    {timeRange === 'long_term' && otherRanges.length === 0 && (
+                      <span className="songRangePill mutedPill">
+                        All-time classic
+                      </span>
+                    )}
+                    {deltaAgainstRef !== null && deltaAgainstRef !== 0 && (
+                      <span
+                        className={`songRangePill ${deltaAgainstRef > 0 ? 'deltaUp' : 'deltaDown'}`}
+                        title={`${deltaAgainstRef > 0 ? 'Up' : 'Down'} ${Math.abs(deltaAgainstRef)} spots from ${deltaRefLabel} (#${deltaRefRank})`}
+                      >
+                        {deltaAgainstRef > 0
+                          ? `↑${deltaAgainstRef}`
+                          : `↓${Math.abs(deltaAgainstRef)}`}
+                      </span>
+                    )}
+                    {otherRanges.map((r) => {
+                      const rRank = entry.rankByRange?.[r]
+                      return (
+                        <span
+                          key={r}
+                          className={`songRangePill ${r === 'short_term' ? 'activePulse' : ''}`}
+                        >
+                          {RANGE_LABELS[r]}
+                          {rRank ? ` #${rRank}` : ''}
+                        </span>
+                      )
+                    })}
                   </div>
 
                   <div className="songRight">
@@ -3414,8 +3918,8 @@ function TopSongsView({
               )
             })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }
