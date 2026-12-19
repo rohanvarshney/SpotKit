@@ -362,30 +362,117 @@ export async function fetchAlbumsBatchFull(
   return result
 }
 
-export async function fetchArtistImagesBatch(
-  artistIds: string[],
+function pickBestArtistImageUrl(
+  images?: Array<{ url: string; width?: number | null; height?: number | null }>,
+): string | undefined {
+  if (!images || images.length === 0) return undefined
+  // Prefer high-resolution portrait (usually index 0, ~640x640) for full artist cards
+  return images[0]?.url || images.find((img) => Boolean(img?.url))?.url || undefined
+}
+
+export async function fetchTopArtistsImages(
   accessToken: string,
 ): Promise<Record<string, string>> {
-  const uniqueIds = Array.from(new Set(artistIds.filter(Boolean)))
   const imagesMap: Record<string, string> = {}
-  if (uniqueIds.length === 0) return imagesMap
+  const ranges: TopTrackTimeRange[] = ['long_term', 'medium_term', 'short_term']
 
-  for (let i = 0; i < uniqueIds.length; i += SPOTIFY_ARTISTS_BATCH_SIZE) {
-    const chunk = uniqueIds.slice(i, i + SPOTIFY_ARTISTS_BATCH_SIZE)
+  for (const range of ranges) {
     try {
-      const resp = await spotifyFetch<{
-        artists: Array<{ id: string; images?: Array<{ url: string }> } | null>
-      }>(`/artists?ids=${chunk.join(',')}`, accessToken)
-
-      for (const artist of resp.artists || []) {
-        if (!artist?.id || !artist.images?.length) continue
-        const url = artist.images[1]?.url || artist.images[0]?.url
+      const resp = await spotifyFetch<
+        PaginatedResponse<{
+          id: string
+          images?: Array<{ url: string; width?: number | null; height?: number | null }>
+        }>
+      >(`/me/top/artists?limit=50&time_range=${range}`, accessToken)
+      for (const artist of resp.items || []) {
+        if (!artist?.id || imagesMap[artist.id]) continue
+        const url = pickBestArtistImageUrl(artist.images)
         if (url) {
           imagesMap[artist.id] = url
         }
       }
     } catch {
-      // Progressive enhancement: never fail library loading if artist photos fail
+      // Continue gracefully if user-top-read has no artist data for this window
+    }
+  }
+
+  return imagesMap
+}
+
+export async function fetchSingleArtistImage(
+  artistId: string,
+  accessToken: string,
+): Promise<string | null> {
+  if (!artistId) return null
+  try {
+    const artist = await spotifyFetch<{
+      id: string
+      images?: Array<{ url: string; width?: number | null; height?: number | null }>
+    }>(`/artists/${artistId}`, accessToken)
+    return pickBestArtistImageUrl(artist?.images) ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function fetchArtistImagesBatch(
+  artistIds: string[],
+  accessToken: string,
+  options?: { maxSingleFallback?: number },
+): Promise<Record<string, string>> {
+  const uniqueIds = Array.from(new Set(artistIds.filter(Boolean)))
+  const imagesMap: Record<string, string> = {}
+  if (uniqueIds.length === 0) return imagesMap
+
+  const remainingForSingleFallback: string[] = []
+  let batchEndpointBlocked = false
+
+  for (let i = 0; i < uniqueIds.length; i += SPOTIFY_ARTISTS_BATCH_SIZE) {
+    const chunk = uniqueIds.slice(i, i + SPOTIFY_ARTISTS_BATCH_SIZE)
+    if (batchEndpointBlocked) {
+      remainingForSingleFallback.push(...chunk)
+      continue
+    }
+
+    try {
+      const resp = await spotifyFetch<{
+        artists: Array<{
+          id: string
+          images?: Array<{ url: string; width?: number | null; height?: number | null }>
+        } | null>
+      }>(`/artists?ids=${chunk.join(',')}`, accessToken)
+
+      for (const artist of resp.artists || []) {
+        if (!artist?.id) continue
+        const url = pickBestArtistImageUrl(artist.images)
+        if (url) {
+          imagesMap[artist.id] = url
+        }
+      }
+    } catch {
+      // Batch GET /v1/artists?ids=... may be restricted in Personal Tier; fall back to single-artist GET
+      batchEndpointBlocked = true
+      remainingForSingleFallback.push(...chunk)
+    }
+  }
+
+  const maxSingleFallback = options?.maxSingleFallback ?? 60
+  if (remainingForSingleFallback.length > 0 && maxSingleFallback > 0) {
+    const fallbackTargets = remainingForSingleFallback.slice(0, maxSingleFallback)
+    const WAVE_SIZE = 5
+    for (let i = 0; i < fallbackTargets.length; i += WAVE_SIZE) {
+      const wave = fallbackTargets.slice(i, i + WAVE_SIZE)
+      const results = await Promise.allSettled(
+        wave.map(async (id) => ({
+          id,
+          url: await fetchSingleArtistImage(id, accessToken),
+        })),
+      )
+      for (const res of results) {
+        if (res.status === 'fulfilled' && res.value.url) {
+          imagesMap[res.value.id] = res.value.url
+        }
+      }
     }
   }
 
@@ -601,23 +688,34 @@ export async function fetchUserLibraryAndMetadata(
     )
   }
 
-  // Stage 4c: Batched artist profile photos (GET /v1/artists?ids=..., up to 50 per request)
+  // Stage 4c: Artist profile photos (Top Artists metadata + batched/single artist lookup)
+  const artistImagesMap: Record<string, string> = await fetchTopArtistsImages(
+    accessToken,
+  )
   const artistLikedCounts = new Map<string, number>()
   for (const item of savedTracks) {
-    const primaryArtistId =
-      item?.track?.artists?.[0]?.id || item?.track?.album?.artists?.[0]?.id
-    if (primaryArtistId) {
-      artistLikedCounts.set(
-        primaryArtistId,
-        (artistLikedCounts.get(primaryArtistId) || 0) + 1,
-      )
+    const creditedArtists =
+      item?.track?.artists?.length
+        ? item.track.artists
+        : item?.track?.album?.artists || []
+    const seenOnTrack = new Set<string>()
+    for (const art of creditedArtists) {
+      if (!art?.id || seenOnTrack.has(art.id)) continue
+      seenOnTrack.add(art.id)
+      artistLikedCounts.set(art.id, (artistLikedCounts.get(art.id) || 0) + 1)
     }
   }
   const topArtistIds = Array.from(artistLikedCounts.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, 200)
     .map(([id]) => id)
-  const artistImagesMap = await fetchArtistImagesBatch(topArtistIds, accessToken)
+    .filter((id) => !artistImagesMap[id])
+  const fetchedArtistImages = await fetchArtistImagesBatch(
+    topArtistIds,
+    accessToken,
+    { maxSingleFallback: 60 },
+  )
+  Object.assign(artistImagesMap, fetchedArtistImages)
 
   onProgress({
     stage: 'scoring',

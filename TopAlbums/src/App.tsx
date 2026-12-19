@@ -14,6 +14,7 @@ import {
   fetchAlbumsBatchFull,
   fetchArtistImagesBatch,
   fetchSingleAlbumFull,
+  fetchTopArtistsImages,
   fetchUserLibraryAndMetadata,
   selectCandidateAlbumIdsToHydrate,
 } from './lib/spotifyApi'
@@ -48,7 +49,7 @@ function isSpotifyAuthOrAccessError(message: string): boolean {
 const INITIAL_PROGRESS: LoadingProgress = {
   stage: 'profile',
   stageLabel: 'Connecting to Spotify Profile',
-  detail: 'Initializing Spotify Web API session…',
+  detail: 'Connecting to your Spotify session…',
   likedFetched: 0,
   likedTotal: 0,
   albumsHydrated: 0,
@@ -77,6 +78,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const demoTimerRef = useRef<number | null>(null)
   const isDemoFlowRef = useRef<boolean>(false)
+  const attemptedArtistImageIdsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     let cancelled = false
@@ -142,30 +144,42 @@ export function App() {
             }
 
             let artistImagesMap = cached.artistImagesMap
-            if (activeToken && !cancelled && !artistImagesMap) {
+            const needsArtistImageBackfill =
+              !artistImagesMap || Object.keys(artistImagesMap).length === 0
+            if (activeToken && !cancelled && needsArtistImageBackfill) {
+              const seededImages = await fetchTopArtistsImages(activeToken)
               const artistCounts = new Map<string, number>()
               for (const item of cached.savedTracks) {
-                const aid =
-                  item?.track?.artists?.[0]?.id ||
-                  item?.track?.album?.artists?.[0]?.id
-                if (aid) {
-                  artistCounts.set(aid, (artistCounts.get(aid) || 0) + 1)
+                const creditedArtists =
+                  item?.track?.artists?.length
+                    ? item.track.artists
+                    : item?.track?.album?.artists || []
+                const seen = new Set<string>()
+                for (const art of creditedArtists) {
+                  if (!art?.id || seen.has(art.id)) continue
+                  seen.add(art.id)
+                  artistCounts.set(art.id, (artistCounts.get(art.id) || 0) + 1)
                 }
               }
               const topArtistIds = Array.from(artistCounts.entries())
                 .sort((a, b) => b[1] - a[1])
                 .slice(0, 200)
                 .map(([id]) => id)
-              artistImagesMap = await fetchArtistImagesBatch(
+                .filter((id) => !seededImages[id])
+              const fetchedImages = await fetchArtistImagesBatch(
                 topArtistIds,
                 activeToken,
+                { maxSingleFallback: 60 },
               )
+              artistImagesMap = { ...seededImages, ...fetchedImages }
             }
 
             if (
               !cancelled &&
               (Object.keys(newlyHydrated).length > 0 ||
-                (!cached.artistImagesMap && artistImagesMap))
+                (needsArtistImageBackfill &&
+                  artistImagesMap &&
+                  Object.keys(artistImagesMap).length > 0))
             ) {
               const updatedDataset: RawLibraryDataset = {
                 ...cached,
@@ -270,7 +284,7 @@ export function App() {
       {
         stage: 'top_tracks',
         stageLabel: 'Analyzing Heavy Rotation (Top Tracks)',
-        detail: 'Matching short_term, medium_term, and long_term Top Tracks…',
+        detail: 'Matching Last 4 Weeks, Last 6 Months, and All-Time Top Tracks…',
         likedFetched: likedTotal,
         likedTotal,
         albumsHydrated: 0,
@@ -382,6 +396,7 @@ export function App() {
       return
     }
     isDemoFlowRef.current = false
+    attemptedArtistImageIdsRef.current.clear()
     clearSpotifySession()
     void clearCachedLibraryDataset()
     setDataset(null)
@@ -395,6 +410,7 @@ export function App() {
     }
     try {
       setError(null)
+      attemptedArtistImageIdsRef.current.clear()
       await clearCachedLibraryDataset()
       const token = await getValidAccessToken()
       if (!token) {
@@ -445,6 +461,47 @@ export function App() {
         hydratedAlbumsMap: {
           ...prev.hydratedAlbumsMap,
           [albumId]: fullAlbum,
+        },
+      }
+      void setCachedLibraryDataset(next)
+      return next
+    })
+  }
+
+  const handleHydrateArtistImagesOnDemand = async (artistIds: string[]) => {
+    if (!dataset || dataset.isDemo) return
+    const existing = dataset.artistImagesMap ?? {}
+    const idsToFetch = Array.from(
+      new Set(
+        artistIds.filter(
+          (id) =>
+            Boolean(id) &&
+            !existing[id] &&
+            !attemptedArtistImageIdsRef.current.has(id),
+        ),
+      ),
+    ).slice(0, 40)
+
+    if (idsToFetch.length === 0) return
+    const token = await getValidAccessToken()
+    if (!token) return
+
+    for (const id of idsToFetch) {
+      attemptedArtistImageIdsRef.current.add(id)
+    }
+
+    const fetched = await fetchArtistImagesBatch(idsToFetch, token, {
+      maxSingleFallback: idsToFetch.length,
+    })
+    if (Object.keys(fetched).length === 0) return
+
+    setDataset((prev) => {
+      if (!prev) return prev
+      const next: RawLibraryDataset = {
+        ...prev,
+        artistImagesMap: {
+          ...(prev.artistImagesMap ?? {}),
+          ...fetched,
         },
       }
       void setCachedLibraryDataset(next)
@@ -528,6 +585,7 @@ export function App() {
             }}
             onRefreshLibrary={handleRefreshLibrary}
             onHydrateAlbum={handleHydrateAlbumOnDemand}
+            onHydrateArtistImages={handleHydrateArtistImagesOnDemand}
           />
         )}
       </main>

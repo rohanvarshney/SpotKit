@@ -513,7 +513,7 @@ export async function fetchAndAnalyzeCrate(options: {
       if (msg.includes('(403)') || msg.includes('(401)') || msg.includes('(404)')) {
         spotifyAudioFeaturesBlocked = true
         pushLog(
-          'Spotify /audio-features restricted in Personal Tier — switching to public metadata lookup & harmonic estimator',
+          'Direct Spotify audio analysis unavailable — switching to public music database & harmonic estimator',
         )
       }
     }

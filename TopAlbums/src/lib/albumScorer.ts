@@ -3,7 +3,10 @@
 
 import type {
   AlbumTrackStatus,
+  ArtistLikedTrackEntry,
+  ArtistSortMode,
   FilterAndSortOptions,
+  RankedArtist,
   RawLibraryDataset,
   ScoredAlbum,
   ScoringWeights,
@@ -660,6 +663,318 @@ export function scoreAndFilterAlbums(
   })
 
   return results
+}
+
+function isLikelySpotifyId(id: string | undefined, fallbackKey: string): boolean {
+  return Boolean(id && id !== fallbackKey && /^[A-Za-z0-9]{10,}$/.test(id))
+}
+
+export function buildRankedArtists(
+  dataset: RawLibraryDataset,
+  scoredAlbums: ScoredAlbum[] = [],
+): RankedArtist[] {
+  // Build fast lookup for Top 50 tracks by ID and by normalized title + primary artist
+  const topByTrackId = dataset.topTracksMap ?? {}
+  const topByTitleArtist = new Map<string, UserTopTrackEntry>()
+  const topEntriesByArtistKey = new Map<string, UserTopTrackEntry[]>()
+
+  for (const entry of Object.values(topByTrackId)) {
+    const artistKey = (entry.primaryArtistName || '').toLowerCase().trim()
+    if (artistKey) {
+      const list = topEntriesByArtistKey.get(artistKey) ?? []
+      list.push(entry)
+      topEntriesByArtistKey.set(artistKey, list)
+
+      if (entry.normalizedTitle) {
+        const key = `${artistKey}::${entry.normalizedTitle}`
+        const prev = topByTitleArtist.get(key)
+        topByTitleArtist.set(
+          key,
+          prev ? mergeTopTrackEntries(prev, entry) : entry,
+        )
+      }
+    }
+  }
+
+  // Group qualifying scored albums by primary artist
+  const albumsByArtistKey = new Map<
+    string,
+    { album: ScoredAlbum; globalRank: number }[]
+  >()
+  scoredAlbums.forEach((album, idx) => {
+    const globalRank = idx + 1
+    const primaryName =
+      album.primaryArtist || album.artists[0]?.name || 'Unknown Artist'
+    const key = primaryName.toLowerCase().trim() || 'unknown'
+    const list = albumsByArtistKey.get(key) ?? []
+    list.push({ album, globalRank })
+    albumsByArtistKey.set(key, list)
+  })
+
+  interface ArtistBucket {
+    artistKey: string
+    artistId: string
+    artistName: string
+    artistSpotifyUrl: string
+    tracksById: Map<string, ArtistLikedTrackEntry>
+    years: number[]
+    latestLikedAt: string
+  }
+
+  const artistBuckets = new Map<string, ArtistBucket>()
+
+  for (const item of dataset.savedTracks) {
+    const track = item?.track
+    if (!track || !track.id || !track.album) continue
+
+    const creditedArtists =
+      track.artists && track.artists.length > 0
+        ? track.artists
+        : track.album.artists || []
+    if (creditedArtists.length === 0) continue
+
+    const albumImages = track.album.images || []
+    const albumCoverUrl =
+      albumImages[1]?.url || albumImages[0]?.url || albumImages[2]?.url || ''
+    const albumFallbackCoverUrl =
+      albumImages.find((img) => img.url?.startsWith('data:image/'))?.url ||
+      albumImages[albumImages.length - 1]?.url ||
+      undefined
+    const releaseYear = (track.album.release_date || '').slice(0, 4)
+    const parsedYear = Number.parseInt(releaseYear, 10)
+    const addedAt = item.added_at || ''
+
+    const normTitle = normalizeTrackTitle(track.name)
+    const trackPrimaryArtistKey = (
+      creditedArtists[0]?.name || ''
+    )
+      .toLowerCase()
+      .trim()
+    const matchedTopTrack =
+      topByTrackId[track.id] ||
+      (normTitle && trackPrimaryArtistKey
+        ? topByTitleArtist.get(`${trackPrimaryArtistKey}::${normTitle}`)
+        : undefined)
+
+    const trackEntry: ArtistLikedTrackEntry = {
+      trackId: track.id,
+      name: track.name,
+      albumId: track.album.id,
+      albumName: track.album.name,
+      albumCoverUrl,
+      albumFallbackCoverUrl,
+      releaseYear,
+      addedAt,
+      durationMs: track.duration_ms || 0,
+      spotifyUrl: track.external_urls?.spotify,
+      topTrackInfo: matchedTopTrack,
+    }
+
+    const seenArtistsOnTrack = new Set<string>()
+    for (const artist of creditedArtists) {
+      const artistName = (artist?.name || '').trim()
+      const artistKey = artistName.toLowerCase()
+      if (!artistKey || seenArtistsOnTrack.has(artistKey)) continue
+      seenArtistsOnTrack.add(artistKey)
+
+      const candidateId = artist.id || artistKey
+      const candidateUrl =
+        artist.external_urls?.spotify ||
+        `https://open.spotify.com/search/${encodeURIComponent(artistName)}`
+
+      let bucket = artistBuckets.get(artistKey)
+      if (!bucket) {
+        bucket = {
+          artistKey,
+          artistId: candidateId,
+          artistName,
+          artistSpotifyUrl: candidateUrl,
+          tracksById: new Map(),
+          years: [],
+          latestLikedAt: addedAt,
+        }
+        artistBuckets.set(artistKey, bucket)
+      } else {
+        if (
+          !isLikelySpotifyId(bucket.artistId, bucket.artistKey) &&
+          isLikelySpotifyId(candidateId, bucket.artistKey)
+        ) {
+          bucket.artistId = candidateId
+        }
+        if (
+          artist.external_urls?.spotify &&
+          bucket.artistSpotifyUrl.includes('open.spotify.com/search/')
+        ) {
+          bucket.artistSpotifyUrl = artist.external_urls.spotify
+        }
+        if (addedAt > bucket.latestLikedAt) {
+          bucket.latestLikedAt = addedAt
+        }
+      }
+
+      if (!bucket.tracksById.has(track.id)) {
+        bucket.tracksById.set(track.id, trackEntry)
+        if (!Number.isNaN(parsedYear) && parsedYear > 1900) {
+          bucket.years.push(parsedYear)
+        }
+      }
+    }
+  }
+
+  const rankedArtists: RankedArtist[] = []
+  for (const bucket of artistBuckets.values()) {
+    const likedTracks = Array.from(bucket.tracksById.values()).sort((a, b) => {
+      const rankA = a.topTrackInfo?.bestRank ?? Number.POSITIVE_INFINITY
+      const rankB = b.topTrackInfo?.bestRank ?? Number.POSITIVE_INFINITY
+      if (rankA !== rankB) return rankA - rankB
+      if (b.addedAt !== a.addedAt) return b.addedAt.localeCompare(a.addedAt)
+      return a.name.localeCompare(b.name)
+    })
+
+    // Collect Top 50 tracks from liked tracks and from topTracksMap for this artist
+    const topTracksByKey = new Map<
+      string,
+      {
+        trackId: string
+        trackName: string
+        albumName: string
+        bestRank: number
+        ranges: TopTrackTimeRange[]
+      }
+    >()
+
+    for (const t of likedTracks) {
+      if (!t.topTrackInfo) continue
+      const dedupKey =
+        t.topTrackInfo.normalizedTitle || t.topTrackInfo.trackId || t.trackId
+      const existing = topTracksByKey.get(dedupKey)
+      if (!existing || t.topTrackInfo.bestRank < existing.bestRank) {
+        topTracksByKey.set(dedupKey, {
+          trackId: t.topTrackInfo.trackId || t.trackId,
+          trackName: t.name,
+          albumName: t.albumName,
+          bestRank: t.topTrackInfo.bestRank,
+          ranges: t.topTrackInfo.ranges,
+        })
+      }
+    }
+
+    for (const entry of topEntriesByArtistKey.get(bucket.artistKey) ?? []) {
+      const dedupKey = entry.normalizedTitle || entry.trackId
+      const existing = topTracksByKey.get(dedupKey)
+      if (!existing || entry.bestRank < existing.bestRank) {
+        topTracksByKey.set(dedupKey, {
+          trackId: entry.trackId,
+          trackName: entry.track?.name || existing?.trackName || entry.normalizedTitle,
+          albumName: entry.track?.album?.name || existing?.albumName || '',
+          bestRank: entry.bestRank,
+          ranges: entry.ranges,
+        })
+      }
+    }
+
+    const topTracksList = Array.from(topTracksByKey.values()).sort(
+      (a, b) => a.bestRank - b.bestRank,
+    )
+
+    const artistAlbumEntries = albumsByArtistKey.get(bucket.artistKey) ?? []
+    const rankedAlbums = artistAlbumEntries.map((entry, idx) => ({
+      album: entry.album,
+      globalRank: entry.globalRank,
+      artistRank: idx + 1,
+    }))
+
+    let totalAlbumLiked = 0
+    let totalCatalogTracks = 0
+    for (const { album } of rankedAlbums) {
+      totalAlbumLiked += album.likedCount
+      totalCatalogTracks += album.totalTracks
+    }
+
+    const minYear = bucket.years.length > 0 ? Math.min(...bucket.years) : null
+    const maxYear = bucket.years.length > 0 ? Math.max(...bucket.years) : null
+    const eraSpan =
+      minYear === null || maxYear === null
+        ? '—'
+        : minYear === maxYear
+          ? String(minYear)
+          : `${minYear}–${maxYear}`
+
+    rankedArtists.push({
+      artistKey: bucket.artistKey,
+      artistId: bucket.artistId,
+      artistName: bucket.artistName,
+      artistSpotifyUrl: bucket.artistSpotifyUrl,
+      artistImageUrl: dataset.artistImagesMap?.[bucket.artistId] || undefined,
+      likedSongsCount: likedTracks.length,
+      likedTracks,
+      topTracksCount: topTracksList.length,
+      topTracksList,
+      qualifyingAlbumsCount: rankedAlbums.length,
+      albums: rankedAlbums,
+      catalogCompletionProportion:
+        totalCatalogTracks > 0 ? totalAlbumLiked / totalCatalogTracks : 0,
+      totalCatalogTracks,
+      latestLikedAt: bucket.latestLikedAt,
+      eraSpan,
+    })
+  }
+
+  return rankedArtists.sort(
+    (a, b) =>
+      b.likedSongsCount - a.likedSongsCount ||
+      b.topTracksCount - a.topTracksCount ||
+      b.qualifyingAlbumsCount - a.qualifyingAlbumsCount ||
+      a.artistName.localeCompare(b.artistName),
+  )
+}
+
+export function sortRankedArtists(
+  artists: RankedArtist[],
+  sortMode: ArtistSortMode,
+  searchQuery: string,
+): RankedArtist[] {
+  const q = searchQuery.trim().toLowerCase()
+  const filtered = q
+    ? artists.filter((a) => a.artistName.toLowerCase().includes(q))
+    : [...artists]
+
+  filtered.sort((a, b) => {
+    if (sortMode === 'top_tracks') {
+      return (
+        b.topTracksCount - a.topTracksCount ||
+        b.likedSongsCount - a.likedSongsCount ||
+        a.artistName.localeCompare(b.artistName)
+      )
+    }
+    if (sortMode === 'catalog_pct') {
+      const aHasAlbums = a.qualifyingAlbumsCount > 0 ? 1 : 0
+      const bHasAlbums = b.qualifyingAlbumsCount > 0 ? 1 : 0
+      if (bHasAlbums !== aHasAlbums) return bHasAlbums - aHasAlbums
+      if (
+        Math.abs(
+          b.catalogCompletionProportion - a.catalogCompletionProportion,
+        ) > 0.0001
+      ) {
+        return b.catalogCompletionProportion - a.catalogCompletionProportion
+      }
+      return (
+        b.likedSongsCount - a.likedSongsCount ||
+        a.artistName.localeCompare(b.artistName)
+      )
+    }
+    if (sortMode === 'name') {
+      return a.artistName.localeCompare(b.artistName)
+    }
+    return (
+      b.likedSongsCount - a.likedSongsCount ||
+      b.topTracksCount - a.topTracksCount ||
+      b.qualifyingAlbumsCount - a.qualifyingAlbumsCount ||
+      a.artistName.localeCompare(b.artistName)
+    )
+  })
+
+  return filtered
 }
 
 export type { SpotifySavedTrackItem }

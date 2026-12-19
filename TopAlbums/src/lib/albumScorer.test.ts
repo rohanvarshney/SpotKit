@@ -23,9 +23,11 @@ import {
 import demoArtworkManifest from '../../../assets/demoArtworkManifest.json'
 import type { RawLibraryDataset, ScoredAlbum } from '../types/spotify'
 import {
+  buildRankedArtists,
   DEFAULT_WEIGHTS,
   normalizeAlbumTitle,
   scoreAndFilterAlbums,
+  sortRankedArtists,
 } from './albumScorer'
 import {
   ALBUM_CACHE_TTL_MS,
@@ -39,6 +41,7 @@ import {
   DEFAULT_MAX_HYDRATE_ALBUMS,
   fetchAlbumsBatchFull,
   fetchArtistImagesBatch,
+  fetchTopArtistsImages,
   fetchUserLibraryAndMetadata,
   selectCandidateAlbumIdsToHydrate,
 } from './spotifyApi'
@@ -2109,8 +2112,8 @@ describe('albumScorer', () => {
 
     const imagesMap = await fetchArtistImagesBatch(artistIds, 'test-token')
     expect(batchCalls.map((c) => c.length)).toEqual([50, 5])
-    expect(imagesMap['art-1']).toBe('https://img.example/art-1-md.jpg')
-    expect(imagesMap['art-50']).toBe('https://img.example/art-50-md.jpg')
+    expect(imagesMap['art-1']).toBe('https://img.example/art-1-lg.jpg')
+    expect(imagesMap['art-50']).toBe('https://img.example/art-50-lg.jpg')
     // Second batch failed gracefully without throwing
     expect(imagesMap['art-51']).toBeUndefined()
 
@@ -2132,5 +2135,198 @@ describe('albumScorer', () => {
     expect(matchedGroup?.artistImageUrl).toBe(
       'https://img.example/artist-portrait.jpg',
     )
+  })
+
+  it('falls back to single GET /v1/artists/{id} when batch GET /v1/artists?ids=... returns 403', async () => {
+    const singleCalls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/artists?ids=')) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        const match = url.match(/\/artists\/([^/?]+)$/)
+        if (match) {
+          const id = match[1]
+          singleCalls.push(id)
+          return new Response(
+            JSON.stringify({
+              id,
+              images: [{ url: `https://img.example/single-${id}.jpg` }],
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('Not Found', { status: 404 })
+      }),
+    )
+
+    const imagesMap = await fetchArtistImagesBatch(
+      ['a1', 'a2', 'a3'],
+      'test-token',
+      { maxSingleFallback: 5 },
+    )
+    expect(singleCalls).toEqual(['a1', 'a2', 'a3'])
+    expect(imagesMap).toEqual({
+      a1: 'https://img.example/single-a1.jpg',
+      a2: 'https://img.example/single-a2.jpg',
+      a3: 'https://img.example/single-a3.jpg',
+    })
+  })
+
+  it('collects artist portrait URLs from GET /v1/me/top/artists across time windows', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/me/top/artists')) {
+          const range = new URL(url).searchParams.get('time_range')
+          if (range === 'long_term') {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: 'top-art-1',
+                    images: [{ url: 'https://img.example/top-art-1.jpg' }],
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+          if (range === 'short_term') {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: 'top-art-2',
+                    images: [{ url: 'https://img.example/top-art-2.jpg' }],
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+          return new Response(JSON.stringify({ items: [] }), { status: 200 })
+        }
+        return new Response('Not Found', { status: 404 })
+      }),
+    )
+
+    const imagesMap = await fetchTopArtistsImages('test-token')
+    expect(imagesMap).toEqual({
+      'top-art-1': 'https://img.example/top-art-1.jpg',
+      'top-art-2': 'https://img.example/top-art-2.jpg',
+    })
+  })
+
+  it('builds artist-first rankings from all liked songs including singles and collaborations, attaches artist portraits, and sorts/filters cleanly', () => {
+    const makeAlbum = (id: string, name: string, albumType: 'album' | 'single', artistId: string, artistName: string) => ({
+      id,
+      name,
+      album_type: albumType,
+      total_tracks: albumType === 'single' ? 1 : 10,
+      release_date: '2024-05-01',
+      images: [{ url: `https://img.example/alb-${id}.jpg`, height: 600, width: 600 }],
+      artists: [{ id: artistId, name: artistName }],
+    })
+
+    const dataset: RawLibraryDataset = {
+      user: { id: 'u1', display_name: 'Tester' },
+      savedTracks: [
+        // 3 standalone singles by Artist A (would be excluded from album-filtered view!)
+        {
+          added_at: '2026-10-03T00:00:00Z',
+          track: {
+            id: 'trk-a1',
+            name: 'Single One',
+            track_number: 1,
+            disc_number: 1,
+            duration_ms: 190000,
+            popularity: 80,
+            artists: [{ id: 'artA1234567890', name: 'Artist A' }],
+            album: makeAlbum('alb-s1', 'Single One', 'single', 'artA1234567890', 'Artist A'),
+          },
+        },
+        {
+          added_at: '2026-10-02T00:00:00Z',
+          track: {
+            id: 'trk-a2',
+            name: 'Single Two',
+            track_number: 1,
+            disc_number: 1,
+            duration_ms: 200000,
+            popularity: 82,
+            artists: [{ id: 'artA1234567890', name: 'Artist A' }],
+            album: makeAlbum('alb-s2', 'Single Two', 'single', 'artA1234567890', 'Artist A'),
+          },
+        },
+        {
+          added_at: '2026-10-01T00:00:00Z',
+          track: {
+            id: 'trk-collab',
+            name: 'Collab Track',
+            track_number: 1,
+            disc_number: 1,
+            duration_ms: 210000,
+            popularity: 85,
+            artists: [
+              { id: 'artA1234567890', name: 'Artist A' },
+              { id: 'artB1234567890', name: 'Artist B' },
+            ],
+            album: makeAlbum('alb-s3', 'Collab Single', 'single', 'artA1234567890', 'Artist A'),
+          },
+        },
+      ],
+      topTracksMap: {
+        'trk-collab': {
+          trackId: 'trk-collab',
+          normalizedTitle: 'collab track',
+          primaryArtistName: 'artist a',
+          bestRank: 4,
+          ranges: ['short_term'],
+          scoreBoost: 0.94,
+        },
+      },
+      hydratedAlbumsMap: {},
+      artistImagesMap: {
+        artA1234567890: 'https://img.example/artist-a-portrait.jpg',
+        artB1234567890: 'https://img.example/artist-b-portrait.jpg',
+      },
+      isDemo: false,
+      fetchedAt: '2026-10-04T00:00:00Z',
+    }
+
+    const scoredAlbums = scoreAndFilterAlbums(dataset, {
+      rankingMode: 'weighted',
+      customWeights: DEFAULT_WEIGHTS,
+      minTotalTracks: 5,
+      minLikedTracks: 2,
+      fullAlbumsOnly: true,
+      deduplicateEditions: true,
+      searchQuery: '',
+    })
+    // Full-album filter excludes all 3 singles
+    expect(scoredAlbums.length).toBe(0)
+
+    const ranked = buildRankedArtists(dataset, scoredAlbums)
+    expect(ranked.map((a) => a.artistName)).toEqual(['Artist A', 'Artist B'])
+    expect(ranked[0].likedSongsCount).toBe(3)
+    expect(ranked[0].artistImageUrl).toBe(
+      'https://img.example/artist-a-portrait.jpg',
+    )
+    expect(ranked[0].topTracksCount).toBe(1)
+    expect(ranked[1].likedSongsCount).toBe(1)
+    expect(ranked[1].artistImageUrl).toBe(
+      'https://img.example/artist-b-portrait.jpg',
+    )
+
+    expect(
+      sortRankedArtists(ranked, 'name', 'artist b').map((a) => a.artistName),
+    ).toEqual(['Artist B'])
+    expect(
+      sortRankedArtists(ranked, 'top_tracks', '').map((a) => a.artistName),
+    ).toEqual(['Artist A', 'Artist B'])
   })
 })

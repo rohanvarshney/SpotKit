@@ -12,7 +12,12 @@ import {
 import { applyFallbackImageOnError } from '../../../shared/demoArtwork'
 import freehandSignatureUrl from '../assets/freehand-signature-3.png'
 import brandLogoUrl from '../assets/logo-transparent.png'
-import { DEFAULT_WEIGHTS, scoreAndFilterAlbums } from '../lib/albumScorer'
+import {
+  buildRankedArtists,
+  DEFAULT_WEIGHTS,
+  scoreAndFilterAlbums,
+  sortRankedArtists,
+} from '../lib/albumScorer'
 import {
   buildArtistGroups,
   buildDefaultArtistTierMap,
@@ -28,7 +33,9 @@ import {
   type TierLetter,
 } from '../lib/shareImageExporter'
 import type {
+  ArtistSortMode,
   FilterAndSortOptions,
+  RankedArtist,
   RankingMode,
   RawLibraryDataset,
   ScoredAlbum,
@@ -45,6 +52,7 @@ interface DashboardViewProps {
   onConnectRealSpotify: () => void
   onRefreshLibrary?: () => void
   onHydrateAlbum?: (albumId: string) => Promise<void>
+  onHydrateArtistImages?: (artistIds: string[]) => Promise<void>
 }
 
 function formatSyncAge(iso?: string): string {
@@ -119,6 +127,7 @@ export function DashboardView({
   onConnectRealSpotify,
   onRefreshLibrary,
   onHydrateAlbum,
+  onHydrateArtistImages,
 }: DashboardViewProps) {
   const [rankingMode, setRankingMode] = useState<RankingMode>('weighted')
   const [customWeights, setCustomWeights] =
@@ -146,6 +155,12 @@ export function DashboardView({
     null,
   )
   const [artistFilterQuery, setArtistFilterQuery] = useState<string>('')
+  const [artistSortMode, setArtistSortMode] =
+    useState<ArtistSortMode>('liked_songs')
+  const [visibleArtistCount, setVisibleArtistCount] = useState<number>(60)
+  const [artistDetailTab, setArtistDetailTab] = useState<'songs' | 'albums'>(
+    'songs',
+  )
   const [isArtistDownloadModalOpen, setIsArtistDownloadModalOpen] =
     useState<boolean>(false)
   const [artistDownloadModalMode, setArtistDownloadModalMode] =
@@ -201,13 +216,44 @@ export function DashboardView({
     [scoredAlbums, dataset.artistImagesMap],
   )
 
-  const activeArtistGroup = useMemo(
+  const rankedArtists = useMemo(
+    () => buildRankedArtists(dataset, scoredAlbums),
+    [dataset, scoredAlbums],
+  )
+
+  const filteredRankedArtists = useMemo(
+    () => sortRankedArtists(rankedArtists, artistSortMode, artistFilterQuery),
+    [rankedArtists, artistSortMode, artistFilterQuery],
+  )
+
+  const selectedArtist = useMemo(
     () =>
-      artistGroups.find((g) => g.artistKey === selectedArtistKey) ??
-      artistGroups[0] ??
-      null,
+      selectedArtistKey
+        ? (rankedArtists.find((a) => a.artistKey === selectedArtistKey) ?? null)
+        : null,
+    [rankedArtists, selectedArtistKey],
+  )
+
+  const selectedArtistGroup = useMemo(
+    () =>
+      selectedArtistKey
+        ? (artistGroups.find((g) => g.artistKey === selectedArtistKey) ?? null)
+        : null,
     [artistGroups, selectedArtistKey],
   )
+
+  const artistsWithTopTracksCount = useMemo(
+    () => rankedArtists.filter((a) => a.topTracksCount > 0).length,
+    [rankedArtists],
+  )
+
+  useEffect(() => {
+    setVisibleArtistCount(60)
+  }, [artistFilterQuery, artistSortMode])
+
+  useEffect(() => {
+    setArtistDetailTab('songs')
+  }, [selectedArtistKey])
 
   const handleWeightChange = (key: keyof ScoringWeights, val: number) => {
     setCustomWeights((prev) => ({
@@ -236,9 +282,9 @@ export function DashboardView({
   }
 
   const openArtistDownloadModal = (initialMode: ArtistExportMode = 'cards') => {
-    if (!activeArtistGroup) return
+    if (!selectedArtistGroup) return
     setArtistDownloadModalMode(initialMode)
-    setCustomArtistTiers(buildDefaultArtistTierMap(activeArtistGroup))
+    setCustomArtistTiers(buildDefaultArtistTierMap(selectedArtistGroup))
     setIsArtistDownloadModalOpen(true)
   }
 
@@ -246,7 +292,7 @@ export function DashboardView({
     mode: ArtistExportMode,
     tiersToUse?: CustomArtistTierMap,
   ) => {
-    if (!activeArtistGroup || isExportingImage) return
+    if (!selectedArtistGroup || isExportingImage) return
     try {
       setIsExportingImage(true)
       const result = await downloadShareImage({
@@ -261,11 +307,11 @@ export function DashboardView({
         gradeBasedTiering,
         brandLogoSrc: brandLogoUrl,
         signatureSrc: freehandSignatureUrl,
-        artistSummary: activeArtistGroup,
+        artistSummary: selectedArtistGroup,
         artistExportMode: mode,
         customArtistTiers:
           mode === 'custom-tier'
-            ? (tiersToUse ?? buildDefaultArtistTierMap(activeArtistGroup))
+            ? (tiersToUse ?? buildDefaultArtistTierMap(selectedArtistGroup))
             : undefined,
         isDemo: dataset.isDemo,
       })
@@ -343,6 +389,7 @@ export function DashboardView({
           className={`topMusicTab ${topSection === 'artists' ? 'active' : ''}`}
           onClick={() => {
             setTopSection('artists')
+            setSelectedArtistKey(null)
             setExpandedAlbumKey(null)
           }}
         >
@@ -352,10 +399,10 @@ export function DashboardView({
           <span className="topMusicTabBody">
             <span className="topMusicTabTitle">Artists</span>
             <span className="topMusicTabSub">
-              Full Catalogs &amp; Artist Tier Lists
+              Liked Songs &amp; Discographies
             </span>
           </span>
-          <span className="topMusicTabCount">{artistGroups.length}</span>
+          <span className="topMusicTabCount">{rankedArtists.length}</span>
         </button>
         <button
           type="button"
@@ -416,7 +463,7 @@ export function DashboardView({
               {topSection === 'songs'
                 ? 'Your Top 50 most-streamed Spotify tracks across All-Time, Last 6 Months, and Last 4 Weeks.'
                 : topSection === 'artists'
-                  ? "Explore each artist's full catalog, compare album scores against their artist average, and build custom shareable artist tier lists."
+                  ? "Ranked by how many songs you've liked from each artist across your entire Spotify library. Click any artist to explore their liked songs and albums."
                   : 'Ranked by proportion of liked tracks, album depth, and your most played Spotify Top Tracks. Click any album to inspect liked vs. unliked songs.'}
             </p>
           </div>
@@ -465,48 +512,157 @@ export function DashboardView({
         </div>
 
         {/* Summary KPI Strip */}
-        <div className="kpiGrid">
-          <div className="kpiCard">
-            <div className="kpiValue">
-              {dataset.savedTracks.length.toLocaleString()}
+        {topSection === 'artists' ? (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {dataset.savedTracks.length.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Liked Songs Indexed</div>
             </div>
-            <div className="kpiLabel">Liked Songs Indexed</div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue">{scoredAlbums.length}</div>
-            <div className="kpiLabel">
-              Qualifying Albums
-              <InfoTooltip
-                title="Qualifying Albums"
-                body="Distinct albums in your Liked Songs that meet your current Minimum Album Length, Minimum Liked Songs, and Full Albums Only filters."
-              />
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {rankedArtists.length.toLocaleString()}
+              </div>
+              <div className="kpiLabel">
+                Artists in Library
+                <InfoTooltip
+                  title="Artists in Library"
+                  body="Distinct artists credited across all of your Spotify Liked Songs."
+                />
+              </div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue accentGreen">
+                {rankedArtists[0]?.likedSongsCount ?? 0}
+              </div>
+              <div className="kpiLabel">
+                {rankedArtists[0]
+                  ? `${rankedArtists[0].artistName} (Liked Songs)`
+                  : 'Top Artist Liked Songs'}
+              </div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue accentPurple">
+                {artistsWithTopTracksCount}
+              </div>
+              <div className="kpiLabel">
+                Artists in Your Top 50
+                <InfoTooltip
+                  title="Artists in Your Top 50"
+                  body="Artists from your library who appear in your Spotify Top 50 most-played tracks (Last 4 Weeks, Last 6 Months, or All-Time)."
+                />
+              </div>
             </div>
           </div>
-          <div className="kpiCard">
-            <div className="kpiValue accentGreen">{noSkipCount}</div>
-            <div className="kpiLabel">
-              “No-Skip” Albums (100% Liked)
-              <InfoTooltip
-                title="No-Skip Albums (S Tier)"
-                body="Albums where you have liked 100% of the entire tracklist—earning the ★ No-Skip badge and an automatic spot in S Tier."
-              />
+        ) : (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {dataset.savedTracks.length.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Liked Songs Indexed</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">{scoredAlbums.length}</div>
+              <div className="kpiLabel">
+                Qualifying Albums
+                <InfoTooltip
+                  title="Qualifying Albums"
+                  body="Distinct albums in your Liked Songs that meet your current Minimum Album Length, Minimum Liked Songs, and Full Albums Only filters."
+                />
+              </div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue accentGreen">{noSkipCount}</div>
+              <div className="kpiLabel">
+                “No-Skip” Albums (100% Liked)
+                <InfoTooltip
+                  title="No-Skip Albums (S Tier)"
+                  body="Albums where you have liked 100% of the entire tracklist—earning the ★ No-Skip badge and an automatic spot in S Tier."
+                />
+              </div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue accentPurple">{topBoostedCount}</div>
+              <div className="kpiLabel">
+                Albums w/ Your Top 50 Tracks
+                <InfoTooltip
+                  title="Spotify Top 50 Tracks Boost"
+                  body="We pull your Top 50 most-streamed songs from Spotify across 3 windows: Last 4 Weeks, Last 6 Months, and All-Time. Albums containing these heavy-rotation tracks receive a ranking boost based on the song's rank (#1–#50) and how many time ranges it appears in."
+                />
+              </div>
             </div>
           </div>
-          <div className="kpiCard">
-            <div className="kpiValue accentPurple">{topBoostedCount}</div>
-            <div className="kpiLabel">
-              Albums w/ Your Top 50 Tracks
-              <InfoTooltip
-                title="Spotify Top 50 Tracks Boost"
-                body="We fetch your Top 50 most-streamed songs from Spotify (/v1/me/top/tracks) across 3 windows: Last 4 Weeks, Last 6 Months, and All-Time. Albums containing these heavy-rotation tracks receive a ranking boost based on the song's rank (#1–#50) and how many time ranges it appears in."
-              />
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Interactive Controls & Filter Bar (Albums & Artists) */}
-      {topSection !== 'songs' && (
+      {/* Interactive Controls & Filter Bar */}
+      {topSection === 'artists' && !selectedArtist && (
+        <div className="card controlsCard">
+          <div className="controlsTopRow">
+            <div className="controlGroup">
+              <span className="controlHeading">Sort Artists By</span>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={`segBtn ${artistSortMode === 'liked_songs' ? 'active' : ''}`}
+                  onClick={() => setArtistSortMode('liked_songs')}
+                >
+                  💚 # of Liked Songs
+                </button>
+                <button
+                  type="button"
+                  className={`segBtn ${artistSortMode === 'top_tracks' ? 'active' : ''}`}
+                  onClick={() => setArtistSortMode('top_tracks')}
+                >
+                  🔥 Top 50 Hits
+                </button>
+                <button
+                  type="button"
+                  className={`segBtn ${artistSortMode === 'catalog_pct' ? 'active' : ''}`}
+                  onClick={() => setArtistSortMode('catalog_pct')}
+                >
+                  📊 Catalog % Liked
+                </button>
+                <button
+                  type="button"
+                  className={`segBtn ${artistSortMode === 'name' ? 'active' : ''}`}
+                  onClick={() => setArtistSortMode('name')}
+                >
+                  A–Z
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="filtersRow">
+            <label className="sliderFilter">
+              <span>
+                Card Size: <strong>{gridColumns} per row</strong>
+              </span>
+              <input
+                type="range"
+                min={MIN_GRID_COLUMNS}
+                max={MAX_GRID_COLUMNS}
+                step={1}
+                value={gridColumns}
+                onChange={(e) => setGridColumns(Number(e.target.value))}
+              />
+            </label>
+
+            <input
+              type="search"
+              className="input searchBox"
+              placeholder="Filter artists…"
+              value={artistFilterQuery}
+              onChange={(e) => setArtistFilterQuery(e.target.value)}
+            />
+          </div>
+        </div>
+      )}
+
+      {topSection === 'albums' && (
       <div className="card controlsCard">
         <div className="controlsTopRow">
           <div className="controlGroup">
@@ -551,17 +707,14 @@ export function DashboardView({
 
           <div className="controlGroup">
             <span className="controlHeading">
-              {topSection === 'artists' ? 'Artist Export' : 'View Layout'}
-              {topSection === 'albums' && (
-                <InfoTooltip
-                  title="View Layouts"
-                  body="Switch between Grid Cards, a sortable Ranking Table, or Fibonacci Tiering (S = 1+2, A = 3+5, B = 8+13, etc.). Use the Artists tab at the top to inspect an artist's full catalog & build custom shareable artist tier lists."
-                />
-              )}
+              View Layout
+              <InfoTooltip
+                title="View Layouts"
+                body="Switch between Grid Cards, a sortable Ranking Table, or Fibonacci Tiering (S = 1+2, A = 3+5, B = 8+13, etc.). Use the Artists tab at the top to inspect an artist's full catalog & build custom shareable artist tier lists."
+              />
             </span>
             <div className="viewLayoutActionRow">
-              {topSection === 'albums' && (
-                <div className="segmented">
+              <div className="segmented">
                   <button
                     type="button"
                     className={`segBtn ${albumViewLayout === 'grid' ? 'active' : ''}`}
@@ -584,7 +737,6 @@ export function DashboardView({
                     🏆 Tiering
                   </button>
                 </div>
-              )}
               <button
                 type="button"
                 className="button shareDownloadBtn"
@@ -754,6 +906,47 @@ export function DashboardView({
       {/* Results Area */}
       {topSection === 'songs' ? (
         <TopSongsView dataset={dataset} onRefreshLibrary={onRefreshLibrary} />
+      ) : topSection === 'artists' ? (
+        selectedArtist ? (
+          <ArtistDetailView
+            artist={selectedArtist}
+            artistRank={
+              rankedArtists.findIndex(
+                (a) => a.artistKey === selectedArtist.artistKey,
+              ) + 1
+            }
+            artistGroup={selectedArtistGroup}
+            detailTab={artistDetailTab}
+            onChangeDetailTab={setArtistDetailTab}
+            onBack={() => {
+              setSelectedArtistKey(null)
+              setExpandedAlbumKey(null)
+            }}
+            gridColumns={gridColumns}
+            expandedAlbumKey={expandedAlbumKey}
+            onToggleExpand={toggleExpandAlbum}
+            trackFilter={trackFilter}
+            onChangeTrackFilter={setTrackFilter}
+            hydratingAlbumId={hydratingAlbumId}
+            onHydrateAlbum={onHydrateAlbum}
+            onHydrateArtistImages={onHydrateArtistImages}
+            onOpenDownloadModal={openArtistDownloadModal}
+          />
+        ) : (
+          <ArtistsGridView
+            artists={filteredRankedArtists}
+            maxLikedSongsCount={rankedArtists[0]?.likedSongsCount ?? 1}
+            visibleCount={visibleArtistCount}
+            onShowMore={() => setVisibleArtistCount((c) => c + 60)}
+            gridColumns={gridColumns}
+            searchQuery={artistFilterQuery}
+            onSelectArtist={(key) => {
+              setSelectedArtistKey(key)
+              setExpandedAlbumKey(null)
+            }}
+            onHydrateArtistImages={onHydrateArtistImages}
+          />
+        )
       ) : scoredAlbums.length === 0 ? (
         <div className="card emptyState">
           <h3>No albums match your current filters</h3>
@@ -800,25 +993,6 @@ export function DashboardView({
             )
           })}
         </div>
-      ) : viewLayout === 'artist' && activeArtistGroup ? (
-        <ArtistCatalogView
-          artistGroups={artistGroups}
-          activeArtist={activeArtistGroup}
-          artistFilterQuery={artistFilterQuery}
-          onChangeArtistFilterQuery={setArtistFilterQuery}
-          onSelectArtist={(key) => {
-            setSelectedArtistKey(key)
-            setExpandedAlbumKey(null)
-          }}
-          gridColumns={gridColumns}
-          expandedAlbumKey={expandedAlbumKey}
-          onToggleExpand={toggleExpandAlbum}
-          trackFilter={trackFilter}
-          onChangeTrackFilter={setTrackFilter}
-          hydratingAlbumId={hydratingAlbumId}
-          onHydrateAlbum={onHydrateAlbum}
-          onOpenDownloadModal={openArtistDownloadModal}
-        />
       ) : viewLayout === 'tier' ? (
         <FibonacciTierView
           albums={scoredAlbums}
@@ -1033,9 +1207,9 @@ export function DashboardView({
         </div>
       )}
 
-      {isArtistDownloadModalOpen && activeArtistGroup && customArtistTiers && (
+      {isArtistDownloadModalOpen && selectedArtistGroup && customArtistTiers && (
         <ArtistDownloadModal
-          artistSummary={activeArtistGroup}
+          artistSummary={selectedArtistGroup}
           mode={artistDownloadModalMode}
           onChangeMode={setArtistDownloadModalMode}
           tiers={customArtistTiers}
@@ -1853,204 +2027,204 @@ function TracklistDrawerContent({
   )
 }
 
-interface ArtistCatalogViewProps {
-  artistGroups: ArtistGroupSummary[]
-  activeArtist: ArtistGroupSummary
-  artistFilterQuery: string
-  onChangeArtistFilterQuery: (q: string) => void
-  onSelectArtist: (artistKey: string) => void
-  gridColumns: number
-  expandedAlbumKey: string | null
-  onToggleExpand: (album: ScoredAlbum) => void
-  trackFilter: 'all' | 'liked' | 'missing'
-  onChangeTrackFilter: (f: 'all' | 'liked' | 'missing') => void
-  hydratingAlbumId: string | null
-  onHydrateAlbum?: (albumId: string) => Promise<void>
-  onOpenDownloadModal: (initialMode: ArtistExportMode) => void
+function getArtistInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
 
-function ArtistCatalogView({
-  artistGroups,
-  activeArtist,
-  artistFilterQuery,
-  onChangeArtistFilterQuery,
-  onSelectArtist,
-  gridColumns,
-  expandedAlbumKey,
-  onToggleExpand,
-  trackFilter,
-  onChangeTrackFilter,
-  hydratingAlbumId,
-  onHydrateAlbum,
-  onOpenDownloadModal,
-}: ArtistCatalogViewProps) {
-  const filteredArtists = useMemo(() => {
-    const q = artistFilterQuery.trim().toLowerCase()
-    if (!q) return artistGroups
-    return artistGroups.filter((g) => g.artistName.toLowerCase().includes(q))
-  }, [artistGroups, artistFilterQuery])
+function getArtistFallbackGradient(name: string): string {
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0
+  }
+  const hueA = Math.abs(hash) % 360
+  const hueB = (hueA + 48) % 360
+  return `linear-gradient(145deg, hsl(${hueA} 42% 24%), hsl(${hueB} 46% 14%))`
+}
 
-  const catalogPct = Math.round(activeArtist.catalogCompletionProportion * 100)
+interface ArtistGridCardProps {
+  artist: RankedArtist
+  rank: number
+  maxLikedSongsCount: number
+  onSelect: () => void
+}
+
+function ArtistGridCard({
+  artist,
+  rank,
+  maxLikedSongsCount,
+  onSelect,
+}: ArtistGridCardProps) {
+  const [imgFailed, setImgFailed] = useState(false)
+  const hasPhoto = Boolean(artist.artistImageUrl) && !imgFailed
+  const barPct =
+    maxLikedSongsCount > 0
+      ? Math.max(
+          4,
+          Math.min(
+            100,
+            Math.round((artist.likedSongsCount / maxLikedSongsCount) * 100),
+          ),
+        )
+      : 0
+
+  return (
+    <div className="gridAlbumCard artistGridCard">
+      <div
+        className="gridCardClickArea"
+        role="button"
+        tabIndex={0}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onSelect()
+          }
+        }}
+        title={`${artist.artistName} — ${artist.likedSongsCount} liked ${artist.likedSongsCount === 1 ? 'song' : 'songs'}`}
+      >
+        <div className="gridCoverContainer artistCoverContainer">
+          {hasPhoto ? (
+            <img
+              src={artist.artistImageUrl}
+              alt={artist.artistName}
+              className="gridAlbumCover artistCardPhoto"
+              loading="lazy"
+              onError={() => setImgFailed(true)}
+            />
+          ) : (
+            <div
+              className="gridAlbumFallback artistCardFallback"
+              style={{ background: getArtistFallbackGradient(artist.artistName) }}
+            >
+              <span>{getArtistInitials(artist.artistName)}</span>
+            </div>
+          )}
+          <span className={`gridRankBadge ${rank <= 3 ? `top${rank}` : ''}`}>
+            #{rank}
+          </span>
+          <span
+            className="gridScoreOverlay artistLikesOverlay"
+            title="Liked Songs by this artist"
+          >
+            {artist.likedSongsCount}{' '}
+            {artist.likedSongsCount === 1 ? 'song' : 'songs'}
+          </span>
+        </div>
+
+        <div className="gridCardBody">
+          <h3 className="gridAlbumTitle" title={artist.artistName}>
+            {artist.artistName}
+          </h3>
+
+          <div className="completionBlock">
+            <div className="completionLabels">
+              <span className="completionPrimary">
+                <strong>{artist.likedSongsCount}</strong>
+                <span className="completionCount">
+                  {' '}
+                  liked {artist.likedSongsCount === 1 ? 'song' : 'songs'}
+                </span>
+              </span>
+              {artist.qualifyingAlbumsCount > 0 ? (
+                <span className="missingHint">
+                  {artist.qualifyingAlbumsCount}{' '}
+                  {artist.qualifyingAlbumsCount === 1 ? 'album' : 'albums'}
+                </span>
+              ) : artist.eraSpan !== '—' ? (
+                <span className="missingHint">{artist.eraSpan}</span>
+              ) : null}
+            </div>
+            <div className="progressBar">
+              <div className="progressFill" style={{ width: `${barPct}%` }} />
+            </div>
+          </div>
+
+          <div className="metaBadges">
+            {artist.topTracksCount > 0 && (
+              <span className="metaBadge flame">
+                🔥 {artist.topTracksCount} Top 50
+              </span>
+            )}
+            {artist.qualifyingAlbumsCount > 0 &&
+              artist.catalogCompletionProportion > 0 && (
+                <span className="metaBadge merged">
+                  {Math.round(artist.catalogCompletionProportion * 100)}% album
+                  avg
+                </span>
+              )}
+            <span className="expandToggleLabel">Inspect →</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface ArtistsGridViewProps {
+  artists: RankedArtist[]
+  maxLikedSongsCount: number
+  visibleCount: number
+  onShowMore: () => void
+  gridColumns: number
+  searchQuery: string
+  onSelectArtist: (artistKey: string) => void
+  onHydrateArtistImages?: (artistIds: string[]) => Promise<void>
+}
+
+function ArtistsGridView({
+  artists,
+  maxLikedSongsCount,
+  visibleCount,
+  onShowMore,
+  gridColumns,
+  searchQuery,
+  onSelectArtist,
+  onHydrateArtistImages,
+}: ArtistsGridViewProps) {
+  const visibleArtists = useMemo(
+    () => artists.slice(0, visibleCount),
+    [artists, visibleCount],
+  )
+
+  useEffect(() => {
+    if (!onHydrateArtistImages) return
+    const missingIds = visibleArtists
+      .filter(
+        (a) =>
+          !a.artistImageUrl &&
+          a.artistId &&
+          a.artistId !== a.artistKey &&
+          /^[A-Za-z0-9]{10,}$/.test(a.artistId),
+      )
+      .map((a) => a.artistId)
+    if (missingIds.length > 0) {
+      void onHydrateArtistImages(missingIds)
+    }
+  }, [visibleArtists, onHydrateArtistImages])
+
+  if (artists.length === 0) {
+    return (
+      <div className="card emptyState">
+        <h3>No artists match your filter</h3>
+        <p className="muted">
+          {searchQuery
+            ? `No artists matched "${searchQuery}". Try clearing your search query.`
+            : 'No liked songs found in your library.'}
+        </p>
+      </div>
+    )
+  }
+
   const gridInterval = gridColumns * 2
 
   return (
     <div className="artistViewWrap">
-      {/* Artist Selector Bar */}
-      <div className="card artistSelectorCard">
-        <div className="artistSelectorHeader">
-          <div>
-            <span className="controlHeading">
-              Browse Artists ({artistGroups.length})
-            </span>
-            <p className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-              Select an artist to inspect their full catalog stats, per-album
-              artist deltas, or create a shareable artist tier list.
-            </p>
-          </div>
-          <input
-            type="search"
-            className="input artistSearchBox"
-            placeholder="Filter artists…"
-            value={artistFilterQuery}
-            onChange={(e) => onChangeArtistFilterQuery(e.target.value)}
-          />
-        </div>
-        <div className="artistPillsRow" role="listbox" aria-label="Artists">
-          {filteredArtists.length === 0 ? (
-            <span className="muted" style={{ fontSize: 13 }}>
-              No artists match &ldquo;{artistFilterQuery}&rdquo;.
-            </span>
-          ) : (
-            filteredArtists.map((g) => {
-              const isSelected = g.artistKey === activeArtist.artistKey
-              const pct = Math.round(g.catalogCompletionProportion * 100)
-              return (
-                <button
-                  type="button"
-                  key={g.artistKey}
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`artistSelectPill ${isSelected ? 'active' : ''}`}
-                  onClick={() => onSelectArtist(g.artistKey)}
-                >
-                  {g.artistImageUrl && (
-                    <img
-                      src={g.artistImageUrl}
-                      alt=""
-                      className="artistPillAvatar"
-                      loading="lazy"
-                    />
-                  )}
-                  <span className="artistPillName">{g.artistName}</span>
-                  <span className="artistPillMeta">
-                    {g.albums.length} {g.albums.length === 1 ? 'alb' : 'albs'} •{' '}
-                    {pct}%
-                  </span>
-                </button>
-              )
-            })
-          )}
-        </div>
-      </div>
-
-      {/* Artist Spotlight & Extra Metadata Card */}
-      <div className="card artistSpotlightCard">
-        <div className="artistSpotlightHeader">
-          <div className="artistSpotlightIdentity">
-            {activeArtist.artistImageUrl && (
-              <img
-                src={activeArtist.artistImageUrl}
-                alt={activeArtist.artistName}
-                className="artistSpotlightAvatar"
-              />
-            )}
-            <div>
-              <div className="userBadgeRow">
-                <span className="heroBadge">ARTIST SPOTLIGHT</span>
-                <span className="metaBadge merged">Era {activeArtist.eraSpan}</span>
-                <span className="metaBadge noSkip">
-                  Best Global #{activeArtist.bestGlobalRank}
-                </span>
-              </div>
-              <h3 className="dashTitle">{activeArtist.artistName}</h3>
-              <p className="muted">
-                {activeArtist.albums.length} qualifying{' '}
-                {activeArtist.albums.length === 1 ? 'album' : 'albums'} • Peak
-                record: <strong>{activeArtist.peakAlbum.name}</strong> (
-                {activeArtist.peakScore.toFixed(1)} pts)
-              </p>
-            </div>
-          </div>
-          <div className="artistSpotlightActions">
-            <a
-              href={activeArtist.artistSpotifyUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="button secondary small"
-              style={{ textDecoration: 'none' }}
-            >
-              Open Artist in Spotify ↗
-            </a>
-            <button
-              type="button"
-              className="button small"
-              onClick={() => onOpenDownloadModal('cards')}
-            >
-              ⊞ Download Artist Card
-            </button>
-            <button
-              type="button"
-              className="button shareDownloadBtn"
-              onClick={() => onOpenDownloadModal('custom-tier')}
-            >
-              🏆 Rank &amp; Download Tiers
-            </button>
-          </div>
-        </div>
-
-        <div className="kpiGrid">
-          <div className="kpiCard">
-            <div className="kpiValue accentGreen">{catalogPct}%</div>
-            <div className="kpiLabel">
-              Catalog Completion ({activeArtist.totalLikedTracks}/
-              {activeArtist.totalCatalogTracks} tracks)
-            </div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue">{activeArtist.albums.length}</div>
-            <div className="kpiLabel">
-              Qualifying Albums ({activeArtist.noSkipCount} ★ No-Skip)
-            </div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue accentPurple">
-              {activeArtist.averageScore.toFixed(1)}
-            </div>
-            <div className="kpiLabel">
-              Avg Score (Peak {activeArtist.peakScore.toFixed(1)} pts)
-            </div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue">{activeArtist.topTracksCount}</div>
-            <div className="kpiLabel">Spotify Top 50 Rotation Hits</div>
-          </div>
-        </div>
-
-        {activeArtist.topTracksList.length > 0 && (
-          <div className="artistTopTracksStrip">
-            <span className="artistTopTracksLabel">
-              🔥 Heavy Rotation by {activeArtist.artistName}:
-            </span>
-            {activeArtist.topTracksList.slice(0, 6).map((t) => (
-              <span key={t.trackId} className="topTrackPill">
-                #{t.bestRank} {t.trackName} ({t.albumName})
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Artist Album Cards Grid */}
       <div
         className={`albumsGridCards cols-${gridColumns}`}
         style={
@@ -2059,51 +2233,383 @@ function ArtistCatalogView({
           } as CSSProperties
         }
       >
-        {activeArtist.albums.map(({ album, globalRank, artistRank }, idx) => {
-          const pos = idx + 1
+        {visibleArtists.map((artist, idx) => {
+          const rank = idx + 1
           const showBrandBreak =
-            pos % gridInterval === 0 ||
-            (pos === activeArtist.albums.length &&
-              activeArtist.albums.length < gridInterval)
-          const sharePct =
-            activeArtist.totalLikedTracks > 0
-              ? Math.round(
-                  (album.likedCount / activeArtist.totalLikedTracks) * 100,
-                )
-              : 0
-          const scoreDelta = album.finalScore - activeArtist.averageScore
+            rank % gridInterval === 0 ||
+            (rank === visibleArtists.length &&
+              visibleArtists.length < gridInterval)
           return (
-            <Fragment key={album.key}>
-              <AlbumGridCard
-                album={album}
-                rank={artistRank}
-                isExpanded={expandedAlbumKey === album.key}
-                onToggleExpand={() => onToggleExpand(album)}
-                trackFilter={trackFilter}
-                onChangeTrackFilter={onChangeTrackFilter}
-                isHydrating={hydratingAlbumId === album.albumId}
-                onHydrateAlbum={
-                  onHydrateAlbum
-                    ? () => onHydrateAlbum(album.albumId)
-                    : undefined
-                }
-                artistContext={{
-                  artistRank,
-                  globalRank,
-                  sharePct,
-                  scoreDelta,
-                }}
+            <Fragment key={artist.artistKey}>
+              <ArtistGridCard
+                artist={artist}
+                rank={rank}
+                maxLikedSongsCount={maxLikedSongsCount}
+                onSelect={() => onSelectArtist(artist.artistKey)}
               />
               {showBrandBreak && (
                 <BrandSignatureRow
                   variant="grid"
-                  index={Math.floor(pos / gridInterval)}
+                  index={Math.floor(rank / gridInterval)}
                 />
               )}
             </Fragment>
           )
         })}
       </div>
+
+      {artists.length > visibleCount && (
+        <div className="showMoreArtistsRow">
+          <button
+            type="button"
+            className="button secondary"
+            onClick={onShowMore}
+          >
+            Show More Artists (showing {visibleArtists.length} of{' '}
+            {artists.length})
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface ArtistDetailViewProps {
+  artist: RankedArtist
+  artistRank: number
+  artistGroup: ArtistGroupSummary | null
+  detailTab: 'songs' | 'albums'
+  onChangeDetailTab: (tab: 'songs' | 'albums') => void
+  onBack: () => void
+  gridColumns: number
+  expandedAlbumKey: string | null
+  onToggleExpand: (album: ScoredAlbum) => void
+  trackFilter: 'all' | 'liked' | 'missing'
+  onChangeTrackFilter: (f: 'all' | 'liked' | 'missing') => void
+  hydratingAlbumId: string | null
+  onHydrateAlbum?: (albumId: string) => Promise<void>
+  onHydrateArtistImages?: (artistIds: string[]) => Promise<void>
+  onOpenDownloadModal: (initialMode: ArtistExportMode) => void
+}
+
+function ArtistDetailView({
+  artist,
+  artistRank,
+  artistGroup,
+  detailTab,
+  onChangeDetailTab,
+  onBack,
+  gridColumns,
+  expandedAlbumKey,
+  onToggleExpand,
+  trackFilter,
+  onChangeTrackFilter,
+  hydratingAlbumId,
+  onHydrateAlbum,
+  onHydrateArtistImages,
+  onOpenDownloadModal,
+}: ArtistDetailViewProps) {
+  const [avatarFailed, setAvatarFailed] = useState(false)
+
+  useEffect(() => {
+    setAvatarFailed(false)
+    if (
+      !artist.artistImageUrl &&
+      onHydrateArtistImages &&
+      artist.artistId &&
+      artist.artistId !== artist.artistKey &&
+      /^[A-Za-z0-9]{10,}$/.test(artist.artistId)
+    ) {
+      void onHydrateArtistImages([artist.artistId])
+    }
+  }, [artist.artistId, artist.artistKey, artist.artistImageUrl, onHydrateArtistImages])
+
+  const hasAvatar = Boolean(artist.artistImageUrl) && !avatarFailed
+  const gridInterval = gridColumns * 2
+  const catalogPct = Math.round(artist.catalogCompletionProportion * 100)
+  const activeTab =
+    detailTab === 'albums' && artist.albums.length > 0 ? 'albums' : 'songs'
+
+  return (
+    <div className="artistViewWrap">
+      <div className="artistBackBar">
+        <button
+          type="button"
+          className="button secondary small"
+          onClick={onBack}
+        >
+          ← Back to All Artists
+        </button>
+      </div>
+
+      {/* Artist Spotlight Card */}
+      <div className="card artistSpotlightCard">
+        <div className="artistSpotlightHeader">
+          <div className="artistSpotlightIdentity">
+            {hasAvatar ? (
+              <img
+                src={artist.artistImageUrl}
+                alt={artist.artistName}
+                className="artistSpotlightAvatar"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              <div
+                className="artistSpotlightAvatarFallback"
+                style={{
+                  background: getArtistFallbackGradient(artist.artistName),
+                }}
+              >
+                {getArtistInitials(artist.artistName)}
+              </div>
+            )}
+            <div>
+              <div className="userBadgeRow">
+                <span className="heroBadge">
+                  #{artistRank} BY LIKED SONGS
+                </span>
+                {artist.eraSpan !== '—' && (
+                  <span className="metaBadge merged">Era {artist.eraSpan}</span>
+                )}
+                {artistGroup && (
+                  <span className="metaBadge noSkip">
+                    Best Album Global #{artistGroup.bestGlobalRank}
+                  </span>
+                )}
+              </div>
+              <h3 className="dashTitle">{artist.artistName}</h3>
+              <p className="muted">
+                <strong>{artist.likedSongsCount}</strong> liked{' '}
+                {artist.likedSongsCount === 1 ? 'song' : 'songs'}
+                {artist.qualifyingAlbumsCount > 0 && (
+                  <>
+                    {' '}
+                    • {artist.qualifyingAlbumsCount} qualifying{' '}
+                    {artist.qualifyingAlbumsCount === 1 ? 'album' : 'albums'}
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="artistSpotlightActions">
+            <a
+              href={artist.artistSpotifyUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="button secondary small"
+              style={{ textDecoration: 'none' }}
+            >
+              Open Artist in Spotify ↗
+            </a>
+            {artistGroup && (
+              <>
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => onOpenDownloadModal('cards')}
+                >
+                  ⊞ Download Artist Card
+                </button>
+                <button
+                  type="button"
+                  className="button shareDownloadBtn"
+                  onClick={() => onOpenDownloadModal('custom-tier')}
+                >
+                  🏆 Rank &amp; Download Tiers
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="kpiGrid">
+          <div className="kpiCard">
+            <div className="kpiValue accentGreen">
+              {artist.likedSongsCount}
+            </div>
+            <div className="kpiLabel">Liked Songs</div>
+          </div>
+          <div className="kpiCard">
+            <div className="kpiValue accentPurple">
+              {artist.topTracksCount}
+            </div>
+            <div className="kpiLabel">Spotify Top 50 Hits</div>
+          </div>
+          <div className="kpiCard">
+            <div className="kpiValue">{artist.qualifyingAlbumsCount}</div>
+            <div className="kpiLabel">Qualifying Albums</div>
+          </div>
+          <div className="kpiCard">
+            <div className="kpiValue">
+              {artistGroup ? `${catalogPct}%` : artist.eraSpan}
+            </div>
+            <div className="kpiLabel">
+              {artistGroup
+                ? `Catalog Completion (${artistGroup.totalLikedTracks}/${artistGroup.totalCatalogTracks})`
+                : 'Era in Library'}
+            </div>
+          </div>
+        </div>
+
+        {artist.topTracksList.length > 0 && (
+          <div className="artistTopTracksStrip">
+            <span className="artistTopTracksLabel">
+              🔥 Heavy Rotation by {artist.artistName}:
+            </span>
+            {artist.topTracksList.slice(0, 6).map((t) => (
+              <span key={t.trackId} className="topTrackPill">
+                #{t.bestRank} {t.trackName}
+                {t.albumName ? ` (${t.albumName})` : ''}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Sub-tabs: Liked Songs vs Albums */}
+      {artist.albums.length > 0 && (
+        <div className="artistDetailTabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'songs'}
+            className={`segBtn ${activeTab === 'songs' ? 'active' : ''}`}
+            onClick={() => onChangeDetailTab('songs')}
+          >
+            💚 Liked Songs ({artist.likedSongsCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'albums'}
+            className={`segBtn ${activeTab === 'albums' ? 'active' : ''}`}
+            onClick={() => onChangeDetailTab('albums')}
+          >
+            💿 Qualifying Albums ({artist.albums.length})
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'songs' ? (
+        <div className="card artistLikedSongsCard">
+          <ul className="artistLikedSongsList">
+            {artist.likedTracks.map((t, idx) => (
+              <li key={t.trackId} className="artistLikedSongRow">
+                <span className="artistSongIndex">{idx + 1}</span>
+                {t.albumCoverUrl ? (
+                  <img
+                    src={t.albumCoverUrl}
+                    alt={t.albumName}
+                    className="artistSongThumb"
+                    loading="lazy"
+                    onError={(e) =>
+                      handleAlbumCoverError(e, t.albumFallbackCoverUrl)
+                    }
+                  />
+                ) : (
+                  <div className="artistSongThumbFallback">🎵</div>
+                )}
+                <div className="artistSongMain">
+                  <div className="artistSongTitle">
+                    <span>{t.name}</span>
+                    {t.topTrackInfo && (
+                      <span className="metaBadge flame">
+                        🔥 Top #{t.topTrackInfo.bestRank}
+                      </span>
+                    )}
+                  </div>
+                  <div className="artistSongMeta">
+                    <span>{t.albumName}</span>
+                    {t.releaseYear && (
+                      <>
+                        <span className="dot">•</span>
+                        <span>{t.releaseYear}</span>
+                      </>
+                    )}
+                    {t.addedAt && (
+                      <>
+                        <span className="dot">•</span>
+                        <span>Liked {formatDateShort(t.addedAt)}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <span className="artistSongDur">
+                  {formatDuration(t.durationMs)}
+                </span>
+                {t.spotifyUrl && (
+                  <a
+                    href={t.spotifyUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="trackExtLink"
+                    title="Open song in Spotify"
+                  >
+                    ↗
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div
+          className={`albumsGridCards cols-${gridColumns}`}
+          style={
+            {
+              '--grid-cols': gridColumns,
+            } as CSSProperties
+          }
+        >
+          {artist.albums.map(({ album, globalRank, artistRank: albRank }, idx) => {
+            const pos = idx + 1
+            const showBrandBreak =
+              pos % gridInterval === 0 ||
+              (pos === artist.albums.length &&
+                artist.albums.length < gridInterval)
+            const sharePct =
+              artistGroup && artistGroup.totalLikedTracks > 0
+                ? Math.round(
+                    (album.likedCount / artistGroup.totalLikedTracks) * 100,
+                  )
+                : 0
+            const scoreDelta = artistGroup
+              ? album.finalScore - artistGroup.averageScore
+              : 0
+            return (
+              <Fragment key={album.key}>
+                <AlbumGridCard
+                  album={album}
+                  rank={albRank}
+                  isExpanded={expandedAlbumKey === album.key}
+                  onToggleExpand={() => onToggleExpand(album)}
+                  trackFilter={trackFilter}
+                  onChangeTrackFilter={onChangeTrackFilter}
+                  isHydrating={hydratingAlbumId === album.albumId}
+                  onHydrateAlbum={
+                    onHydrateAlbum
+                      ? () => onHydrateAlbum(album.albumId)
+                      : undefined
+                  }
+                  artistContext={{
+                    artistRank: albRank,
+                    globalRank,
+                    sharePct,
+                    scoreDelta,
+                  }}
+                />
+                {showBrandBreak && (
+                  <BrandSignatureRow
+                    variant="grid"
+                    index={Math.floor(pos / gridInterval)}
+                  />
+                )}
+              </Fragment>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -2737,7 +3243,7 @@ function TopSongsView({
               Spotify Time Window
               <InfoTooltip
                 title="Spotify Top Tracks Time Windows"
-                body="Spotify Web API (/v1/me/top/tracks) provides your Top 50 tracks across three windows: All-Time (long_term), Last 6 Months (medium_term), and Last 4 Weeks (short_term)."
+                body="Spotify provides your Top 50 most-played tracks across three time windows: All-Time, Last 6 Months, and Last 4 Weeks."
               />
             </span>
             <div className="segmented" role="tablist" aria-label="Time window">

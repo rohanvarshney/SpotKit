@@ -183,3 +183,43 @@ export interface ScoredAlbum {
   tracks: AlbumTrackStatus[]
   isTracklistComplete: boolean
 }
+
+export type ArtistSortMode = 'liked_songs' | 'top_tracks' | 'catalog_pct' | 'name'
+
+export interface ArtistLikedTrackEntry {
+  trackId: string
+  name: string
+  albumId: string
+  albumName: string
+  albumCoverUrl: string
+  albumFallbackCoverUrl?: string
+  releaseYear: string
+  addedAt: string
+  durationMs: number
+  spotifyUrl?: string
+  topTrackInfo?: UserTopTrackEntry
+}
+
+export interface RankedArtist {
+  artistKey: string
+  artistId: string
+  artistName: string
+  artistSpotifyUrl: string
+  artistImageUrl?: string
+  likedSongsCount: number
+  likedTracks: ArtistLikedTrackEntry[]
+  topTracksCount: number
+  topTracksList: Array<{
+    trackId: string
+    trackName: string
+    albumName: string
+    bestRank: number
+    ranges: TopTrackTimeRange[]
+  }>
+  qualifyingAlbumsCount: number
+  albums: { album: ScoredAlbum; globalRank: number; artistRank: number }[]
+  catalogCompletionProportion: number
+  totalCatalogTracks: number
+  latestLikedAt: string
+  eraSpan: string
+}

@@ -401,7 +401,7 @@ export function MashupFinderView({
               {showEstimationNote && (
                 <span
                   className="metaPill subtleWarnPill"
-                  title="Spotify restricted /audio-features in Spotify Personal Tier for some tracks, so MakeASet used public lookup + deterministic estimates. You can manually fine-tune any track's BPM or song key with Edit Key/BPM."
+                  title="Audio metadata wasn't directly available from Spotify for some tracks, so MakeASet used a public music database and smart estimates. You can manually fine-tune any track's BPM or song key with Edit Key/BPM."
                 >
                   ℹ {crate.featureSummary.estimated} estimated (editable)
                 </span>
