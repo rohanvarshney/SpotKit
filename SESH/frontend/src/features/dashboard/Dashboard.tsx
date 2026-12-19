@@ -1,254 +1,376 @@
 // SPDX-FileCopyrightText: 2026 Rohan Varshney
 // SPDX-License-Identifier: LicenseRef-Proprietary
 
-import { useMemo, useState } from 'react'
-import type {
-  SummaryResult,
-  TimeWindowKey,
-  TopEntity,
-} from '../../lib/spotify/types'
-import { TopEntitiesChart } from './TopEntitiesChart'
-import { TopEntitiesTable } from './TopEntitiesTable'
+import { useId, useMemo, useState } from 'react'
+import { InfoTooltip } from '../../components/InfoTooltip'
+import type { SummaryResult } from '../../lib/spotify/types'
+import { FootprintFormatsView } from './FootprintFormatsView'
+import { HabitsRhythmView } from './HabitsRhythmView'
+import { RankingsView } from './RankingsView'
+import { getScopeBucket, windowLabel, type RankingsScope } from './scopeUtils'
+import { TimelineTrendsView } from './TimelineTrendsView'
 
-type EntityKind = 'songs' | 'albums' | 'artists'
-type Scope =
-  | { kind: 'window'; key: TimeWindowKey }
-  | { kind: 'year'; year: string }
+type DashboardTab = 'timeline' | 'rankings' | 'habits' | 'footprint'
 
 type Props = {
   summary: SummaryResult
-  topN: number
   isDemo?: boolean
-  onStartDemo?: () => void
+  onStartDemo?: (withLoadingPreview: boolean) => void
+  onUploadFile?: (file: File) => void
   onReset: () => void
 }
 
-function fmtHoursAndMinutes(ms: number): string {
-  const totalMinutes = Math.round(ms / 1000 / 60)
-  const hours = Math.floor(totalMinutes / 60)
-  if (hours >= 1) {
-    return `${hours.toLocaleString()} hrs (${totalMinutes.toLocaleString()} min)`
-  }
-  return `${totalMinutes.toLocaleString()} min`
+function fmtDateSpan(minTsMs: number | null, maxTsMs: number | null): string {
+  if (minTsMs === null || maxTsMs === null) return ''
+  const fmt = (ms: number) =>
+    new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+  return `${fmt(minTsMs)} – ${fmt(maxTsMs)}`
 }
 
-function windowLabel(key: TimeWindowKey): string {
-  switch (key) {
-    case 'last_1_month':
-      return 'Last 1 Month'
-    case 'last_1_year':
-      return 'Last 1 Year'
-    case 'last_5_years':
-      return 'Last 5 Years'
-    case 'all_time':
-      return 'All-Time'
-  }
-}
+export function Dashboard({
+  summary,
+  isDemo,
+  onStartDemo,
+  onUploadFile,
+  onReset,
+}: Props) {
+  const [activeTab, setActiveTab] = useState<DashboardTab>('timeline')
+  const [rankingsScope, setRankingsScope] = useState<RankingsScope>({
+    kind: 'window',
+    key: 'all_time',
+  })
+  const uploadInputId = useId()
 
-function getItems(
-  summary: SummaryResult,
-  scope: Scope,
-  kind: EntityKind,
-): TopEntity[] {
-  if (scope.kind === 'window') {
-    return summary.windows[scope.key][kind]
-  }
-  return summary.yearly[scope.year]?.[kind] ?? []
-}
-
-export function Dashboard({ summary, topN, isDemo, onStartDemo, onReset }: Props) {
-  const [kind, setKind] = useState<EntityKind>('songs')
-  const [scope, setScope] = useState<Scope>({ kind: 'window', key: 'all_time' })
-  const [limit, setLimit] = useState<number>(topN)
-
-  const years = useMemo(
-    () => Object.keys(summary.yearly).sort((a, b) => Number(b) - Number(a)),
-    [summary],
+  const yearsCount = useMemo(() => Object.keys(summary.yearly).length, [summary.yearly])
+  const dateSpan = useMemo(
+    () => fmtDateSpan(summary.minTsMs, summary.maxTsMs),
+    [summary.minTsMs, summary.maxTsMs],
   )
-  const items = useMemo(
-    () => getItems(summary, scope, kind),
-    [summary, scope, kind],
+  const totalHours = Math.round(summary.totalMusicMsPlayed / 3_600_000)
+
+  const rankingsBucket = useMemo(
+    () => getScopeBucket(summary, rankingsScope),
+    [summary, rankingsScope],
   )
+  const rankingsScopeTitle =
+    rankingsScope.kind === 'window'
+      ? windowLabel(rankingsScope.key)
+      : `Calendar Year ${rankingsScope.year}`
 
-  const activeScopeTitle =
-    scope.kind === 'window' ? windowLabel(scope.key) : `Calendar Year ${scope.year}`
+  const handleExploreYear = (year: string) => {
+    setRankingsScope({ kind: 'year', year })
+    setActiveTab('rankings')
+  }
 
-  const kindTitle =
-    kind === 'songs'
-      ? 'Top Songs'
-      : kind === 'albums'
-        ? 'Top Albums'
-        : 'Top Artists'
+  const headerTitle =
+    activeTab === 'timeline'
+      ? 'Your Listening Timeline & Eras'
+      : activeTab === 'rankings'
+        ? 'Top Songs, Albums & Artists'
+        : activeTab === 'habits'
+          ? 'Listening Habits & Circadian Rhythm'
+          : 'Devices, Travel & Content Formats'
 
-  const totalHours = Math.round(summary.totalMusicMsPlayed / 1000 / 3600)
+  const headerTooltip =
+    activeTab === 'timeline'
+      ? {
+          title: 'Timeline & Eras',
+          body: 'Explore how your listening volume, top artists, and musical discovery evolved month-by-month and across calendar years.',
+        }
+      : activeTab === 'rankings'
+        ? {
+            title: 'Scoped Rankings',
+            body: 'Rankings and KPI cards dynamically recalculate for any rolling window or calendar year. Click any row to inspect its yearly listening sparkline.',
+          }
+        : activeTab === 'habits'
+          ? {
+              title: 'Listening Habits',
+              body: 'Analyzes timestamps, shuffle, skips, track completion, offline mode, and continuous sessions (>30 min break starts a new session).',
+            }
+          : {
+              title: 'Footprint & Formats',
+              body: 'Breaks down your Spotify platforms, raw device strings, conn_country regions, and non-music streams (podcasts, audiobooks, video).',
+            }
+
+  const headerLead =
+    activeTab === 'timeline'
+      ? 'Track your listening volume, artist dominance, discovery vs. comfort ratio, and musical eras over time.'
+      : activeTab === 'rankings'
+        ? `Ranked by total listening time across ${rankingsScopeTitle}. Click any row for yearly breakdown and skip details.`
+        : activeTab === 'habits'
+          ? 'Uncover your circadian listening clock, 7×24 weekly heatmap, streaks, binge sessions, and playback DNA.'
+          : 'See how your listening devices evolved, where in the world you tuned in, and your podcast & video footprint.'
 
   return (
-    <div className="dashStack">
-      <section className="card">
+    <div className="dashboardWrap">
+      {/* Top-level 4-tab SpotKit Switcher */}
+      <div className="topMusicNav fourTabs" role="tablist" aria-label="SESH analytics sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'timeline'}
+          className={`topMusicTab ${activeTab === 'timeline' ? 'active' : ''}`}
+          onClick={() => setActiveTab('timeline')}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">📈</span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Timeline &amp; Trends</span>
+            <span className="topMusicTabSub">Volume, Eras &amp; Discovery</span>
+          </span>
+          <span className="topMusicTabCount">{yearsCount}y</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'rankings'}
+          className={`topMusicTab ${activeTab === 'rankings' ? 'active' : ''}`}
+          onClick={() => setActiveTab('rankings')}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">🏆</span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Rankings</span>
+            <span className="topMusicTabSub">Songs, Albums &amp; Artists</span>
+          </span>
+          <span className="topMusicTabCount">{summary.uniqueSongs.toLocaleString()}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'habits'}
+          className={`topMusicTab ${activeTab === 'habits' ? 'active' : ''}`}
+          onClick={() => setActiveTab('habits')}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">🕒</span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Habits &amp; Rhythm</span>
+            <span className="topMusicTabSub">Clock, Streaks &amp; Playback DNA</span>
+          </span>
+          <span className="topMusicTabCount">
+            {summary.habits.longestStreak ? `${summary.habits.longestStreak.days}d` : '24h'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'footprint'}
+          className={`topMusicTab ${activeTab === 'footprint' ? 'active' : ''}`}
+          onClick={() => setActiveTab('footprint')}
+        >
+          <span className="topMusicTabIcon" aria-hidden="true">🌍</span>
+          <span className="topMusicTabBody">
+            <span className="topMusicTabTitle">Footprint &amp; Formats</span>
+            <span className="topMusicTabSub">Devices, Travel &amp; Podcasts</span>
+          </span>
+          <span className="topMusicTabCount">{summary.countries.length}</span>
+        </button>
+      </div>
+
+      {/* Standardized SpotKit Top Summary Header Card */}
+      <section className="card dashTopCard">
         <div className="dashHeader">
           <div>
-            <div className="heroBadge">
-              {isDemo ? 'DEMO ARCHIVE PREVIEW' : 'EXTENDED STREAMING HISTORY'}
+            <div className="userBadgeRow">
+              <span className="heroBadge">
+                {isDemo ? 'DEMO MODE' : 'ARCHIVE LOADED'}
+              </span>
+              <span className="userName">
+                {summary.sourceLabel || 'Extended Streaming History'}
+              </span>
+              {dateSpan && (
+                <span className="muted" style={{ fontSize: 12 }}>
+                  • {dateSpan}
+                  {summary.parsedFilesCount
+                    ? ` • ${summary.parsedFilesCount} files`
+                    : ''}
+                </span>
+              )}
             </div>
-            <h1 className="dashTitle">Your Listening Archive</h1>
-            <p className="muted" style={{ marginTop: 4 }}>
-              Total music streams:{' '}
-              <strong>{summary.totalMusicPlays.toLocaleString()}</strong> ·
-              Listening time:{' '}
-              <strong>{fmtHoursAndMinutes(summary.totalMusicMsPlayed)}</strong>
-            </p>
+
+            <h2 className="dashTitle">
+              {headerTitle}
+              <InfoTooltip title={headerTooltip.title} body={headerTooltip.body} />
+            </h2>
+            <p className="muted">{headerLead}</p>
           </div>
-          <div className="row">
+
+          <div className="dashActions">
+            {isDemo && onUploadFile && (
+              <>
+                <label className="button spotifyBtn small" htmlFor={uploadInputId}>
+                  Upload Your Own ZIP
+                </label>
+                <input
+                  id={uploadInputId}
+                  type="file"
+                  accept=".zip,application/zip"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) onUploadFile(f)
+                  }}
+                />
+              </>
+            )}
+            {isDemo && onStartDemo && (
+              <button
+                type="button"
+                className="button small"
+                onClick={() => onStartDemo(true)}
+                title="Replay the animated ZIP archive processing preview"
+              >
+                ↻ Replay Demo
+              </button>
+            )}
             {!isDemo && onStartDemo && (
               <button
                 type="button"
                 className="button demoBtn small"
-                onClick={onStartDemo}
-                title="Preview SESH with a sample Spotify streaming archive"
+                onClick={() => onStartDemo(false)}
+                title="Explore SESH with the 6-year SpotKit Demo Archive — your loaded archive stays safe"
               >
                 ▶ Try Interactive Demo
               </button>
             )}
-            <button className="button secondary small" onClick={onReset}>
+            <button
+              type="button"
+              className="button secondary small"
+              onClick={onReset}
+            >
               {isDemo ? '← Exit Demo' : 'Upload Another ZIP'}
             </button>
           </div>
         </div>
 
-        <div className="kpiGrid">
-          <div className="kpiCard">
-            <div className="kpiValue accent">
-              {summary.totalMusicPlays.toLocaleString()}
+        {/* Dynamic 4-Card KPI Strip */}
+        {activeTab === 'rankings' ? (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue accent">
+                {rankingsBucket.stats.totalPlays.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Streams ({rankingsScopeTitle})</div>
             </div>
-            <div className="kpiLabel">Total Music Streams</div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue">{totalHours.toLocaleString()} hrs</div>
-            <div className="kpiLabel">Total Listening Time</div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue">{years.length}</div>
-            <div className="kpiLabel">Calendar Years Active</div>
-          </div>
-          <div className="kpiCard">
-            <div className="kpiValue" style={{ fontSize: 18 }}>
-              {activeScopeTitle}
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {Math.round(rankingsBucket.stats.totalMsPlayed / 3_600_000).toLocaleString()} hrs
+              </div>
+              <div className="kpiLabel">Listening Time</div>
             </div>
-            <div className="kpiLabel">Active Time Scope</div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {rankingsBucket.stats.uniqueSongs.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Unique Songs</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {rankingsBucket.stats.uniqueArtists.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Unique Artists</div>
+            </div>
           </div>
-        </div>
-
-        <div className="controls">
-          <div className="segmented" role="tablist" aria-label="Entity category">
-            <button
-              className={kind === 'songs' ? 'segBtn active' : 'segBtn'}
-              onClick={() => setKind('songs')}
-            >
-              🎵 Songs
-            </button>
-            <button
-              className={kind === 'albums' ? 'segBtn active' : 'segBtn'}
-              onClick={() => setKind('albums')}
-            >
-              💿 Albums
-            </button>
-            <button
-              className={kind === 'artists' ? 'segBtn active' : 'segBtn'}
-              onClick={() => setKind('artists')}
-            >
-              🎙️ Artists
-            </button>
+        ) : activeTab === 'habits' ? (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue accent" style={{ fontSize: 20 }}>
+                {summary.habits.chronotype.label}
+              </div>
+              <div className="kpiLabel">
+                Peak at {summary.habits.chronotype.peakHourLabel}
+              </div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {Math.round(summary.habits.completionRate * 100)}%
+              </div>
+              <div className="kpiLabel">Track Completion Rate</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {Math.round(summary.habits.shuffleRate * 100)}%
+              </div>
+              <div className="kpiLabel">Shuffle Play Rate</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {Math.round(summary.habits.skipRate * 100)}%
+              </div>
+              <div className="kpiLabel">Skip Rate</div>
+            </div>
           </div>
-
-          <div className="scopeRow">
-            <label className="label">
-              Time Scope
-              <select
-                className="select"
-                value={
-                  scope.kind === 'window'
-                    ? `w:${scope.key}`
-                    : `y:${scope.year}`
-                }
-                onChange={(e) => {
-                  const v = e.target.value
-                  if (v.startsWith('w:')) {
-                    setScope({
-                      kind: 'window',
-                      key: v.slice(2) as TimeWindowKey,
-                    })
-                  } else if (v.startsWith('y:')) {
-                    setScope({ kind: 'year', year: v.slice(2) })
-                  }
-                }}
-              >
-                <optgroup label="Rolling Windows">
-                  {(
-                    [
-                      'last_1_month',
-                      'last_1_year',
-                      'last_5_years',
-                      'all_time',
-                    ] as TimeWindowKey[]
-                  ).map((k) => (
-                    <option key={k} value={`w:${k}`}>
-                      {windowLabel(k)}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Calendar Year">
-                  {years.map((y) => (
-                    <option key={y} value={`y:${y}`}>
-                      {y}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </label>
-
-            <label className="label">
-              Show Top
-              <select
-                className="select"
-                style={{ minWidth: 110 }}
-                value={limit}
-                onChange={(e) => setLimit(Number(e.target.value))}
-              >
-                {[10, 15, 25].map((n) => (
-                  <option key={n} value={n}>
-                    Top {n}
-                  </option>
-                ))}
-              </select>
-            </label>
+        ) : activeTab === 'footprint' ? (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue accent" style={{ fontSize: 20 }}>
+                {summary.platforms[0]?.label ?? '—'}
+              </div>
+              <div className="kpiLabel">Top Platform</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">{summary.countries.length}</div>
+              <div className="kpiLabel">Countries / Regions</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {summary.nonMusic.podcastPlays.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Podcast Episodes</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {Math.round(summary.habits.offlineRate * 100)}%
+              </div>
+              <div className="kpiLabel">Offline Streams</div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="kpiGrid">
+            <div className="kpiCard">
+              <div className="kpiValue accent">
+                {summary.totalMusicPlays.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Total Music Streams</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">{totalHours.toLocaleString()} hrs</div>
+              <div className="kpiLabel">Total Listening Time</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {summary.uniqueArtists.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Unique Artists Heard</div>
+            </div>
+            <div className="kpiCard">
+              <div className="kpiValue">
+                {summary.habits.activeDays.toLocaleString()}
+              </div>
+              <div className="kpiLabel">Active Listening Days</div>
+            </div>
+          </div>
+        )}
       </section>
 
-      <div className="grid">
-        <div className="gridCard">
-          <div className="gridCardHeader">
-            <div className="gridTitle">
-              {kindTitle} by Listening Time ({activeScopeTitle})
-            </div>
-            <div className="gridSubtitle">
-              Top {Math.min(limit, 15)} visualized
-            </div>
-          </div>
-          <TopEntitiesChart items={items} topN={Math.min(limit, 15)} />
-        </div>
-        <div className="gridCard">
-          <div className="gridCardHeader">
-            <div className="gridTitle">
-              Ranked {kindTitle} Breakdown
-            </div>
-            <div className="gridSubtitle">
-              Showing {Math.min(limit, items.length)} entries
-            </div>
-          </div>
-          <TopEntitiesTable items={items} topN={limit} />
-        </div>
-      </div>
+      {activeTab === 'timeline' && (
+        <TimelineTrendsView
+          summary={summary}
+          isDemo={isDemo}
+          onExploreYear={handleExploreYear}
+        />
+      )}
+      {activeTab === 'rankings' && (
+        <RankingsView
+          summary={summary}
+          scope={rankingsScope}
+          onScopeChange={setRankingsScope}
+          isDemo={isDemo}
+        />
+      )}
+      {activeTab === 'habits' && <HabitsRhythmView summary={summary} />}
+      {activeTab === 'footprint' && <FootprintFormatsView summary={summary} />}
     </div>
   )
 }

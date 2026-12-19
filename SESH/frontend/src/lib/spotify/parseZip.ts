@@ -4,10 +4,17 @@
 import JSZip from 'jszip'
 import type { SpotifyExtendedStreamingRow } from './types'
 
-function isStreamingHistoryAudioFile(path: string): boolean {
+function getBaseName(path: string): string {
   const normalized = path.replace(/\\/g, '/')
-  const base = normalized.split('/').pop() ?? normalized
-  return /^Streaming_History_Audio_.*\.json$/i.test(base)
+  return normalized.split('/').pop() ?? normalized
+}
+
+function isStreamingHistoryAudioFile(path: string): boolean {
+  return /^Streaming_History_Audio_.*\.json$/i.test(getBaseName(path))
+}
+
+function isStreamingHistoryVideoFile(path: string): boolean {
+  return /^Streaming_History_Video_.*\.json$/i.test(getBaseName(path))
 }
 
 export type ZipAudioJsonFile = {
@@ -15,18 +22,33 @@ export type ZipAudioJsonFile = {
   file: JSZip.JSZipObject
 }
 
-export async function listAudioJsonFilesFromZip(zipFile: File): Promise<ZipAudioJsonFile[]> {
+export type ZipHistoryFiles = {
+  audioFiles: ZipAudioJsonFile[]
+  videoFiles: ZipAudioJsonFile[]
+}
+
+export async function listHistoryJsonFilesFromZip(zipFile: File): Promise<ZipHistoryFiles> {
   const zip = await JSZip.loadAsync(zipFile)
-  const matches: ZipAudioJsonFile[] = []
+  const audioFiles: ZipAudioJsonFile[] = []
+  const videoFiles: ZipAudioJsonFile[] = []
 
   for (const [path, obj] of Object.entries(zip.files)) {
     if (obj.dir) continue
-    if (!isStreamingHistoryAudioFile(path)) continue
-    matches.push({ path, file: obj })
+    if (isStreamingHistoryAudioFile(path)) {
+      audioFiles.push({ path, file: obj })
+    } else if (isStreamingHistoryVideoFile(path)) {
+      videoFiles.push({ path, file: obj })
+    }
   }
 
-  matches.sort((a, b) => a.path.localeCompare(b.path))
-  return matches
+  audioFiles.sort((a, b) => a.path.localeCompare(b.path))
+  videoFiles.sort((a, b) => a.path.localeCompare(b.path))
+  return { audioFiles, videoFiles }
+}
+
+export async function listAudioJsonFilesFromZip(zipFile: File): Promise<ZipAudioJsonFile[]> {
+  const { audioFiles } = await listHistoryJsonFilesFromZip(zipFile)
+  return audioFiles
 }
 
 export async function readJsonArrayFromZipFile<T>(
@@ -45,4 +67,3 @@ export async function readSpotifyAudioRowsFromZipFile(
 ): Promise<SpotifyExtendedStreamingRow[]> {
   return readJsonArrayFromZipFile<SpotifyExtendedStreamingRow>(zipObj)
 }
-

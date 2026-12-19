@@ -21,6 +21,7 @@ export function UploadDropzone({
   const reactId = useId()
   const fileInputId = `zip-input-${reactId}`
   const [isDragging, setIsDragging] = useState(false)
+  const [showGuide, setShowGuide] = useState(false)
 
   return (
     <div className="heroContainer">
@@ -30,9 +31,10 @@ export function UploadDropzone({
         <p className="heroLead">{subtitle}</p>
 
         <div className="featurePills">
-          <span className="pill">📦 Local ZIP Archive Parser</span>
-          <span className="pill">⚡ Web Worker Multi-Threading</span>
-          <span className="pill">📅 Rolling &amp; Calendar Year Scopes</span>
+          <span className="pill">📈 Timeline &amp; Era Trends</span>
+          <span className="pill">🕒 7×24 Listening Clock &amp; Streaks</span>
+          <span className="pill">⏭️ Playback DNA &amp; Skip Loyalty</span>
+          <span className="pill">🌍 Devices, Travel &amp; Podcasts</span>
           <span className="pill">🔒 100% Private In-Browser</span>
         </div>
 
@@ -56,8 +58,7 @@ export function UploadDropzone({
               Drag &amp; drop your <code>my_spotify_data.zip</code> archive here
             </div>
             <div className="dropHint">
-              Supports Spotify Extended Streaming History exports (JSON audio
-              files inside ZIP)
+              Supports Spotify Extended Streaming History exports (audio &amp; video JSON files inside ZIP)
             </div>
             <div className="dropActions">
               <label className="button spotifyBtn" htmlFor={fileInputId}>
@@ -84,6 +85,44 @@ export function UploadDropzone({
               }}
             />
           </div>
+        </div>
+
+        <div className="configSection">
+          <button
+            type="button"
+            className="textLinkBtn"
+            onClick={() => setShowGuide((v) => !v)}
+          >
+            {showGuide ? '▾' : '▸'} How to request your Extended Streaming History ZIP from Spotify{' '}
+            <span className="statusTag ok">100% Local Processing</span>
+          </button>
+
+          {showGuide && (
+            <div className="configHint" style={{ marginTop: 14 }}>
+              <ol className="guideStepsList">
+                <li>
+                  Open{' '}
+                  <a
+                    href="https://www.spotify.com/account/privacy/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="allowlistLink"
+                  >
+                    spotify.com/account/privacy
+                  </a>{' '}
+                  and sign in to your Spotify account.
+                </li>
+                <li>
+                  Scroll to <strong>Download your data</strong>, check{' '}
+                  <strong>Extended streaming history</strong> (this includes your full lifetime JSON logs, unlike the 1-year Account Data package), and submit your request.
+                </li>
+                <li>
+                  Confirm the verification email from Spotify. Once ready, download{' '}
+                  <code>my_spotify_data.zip</code> and drop it directly above—nothing leaves your browser.
+                </li>
+              </ol>
+            </div>
+          )}
         </div>
 
         {extra}
