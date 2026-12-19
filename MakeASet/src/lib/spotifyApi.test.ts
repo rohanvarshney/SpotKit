@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: 2026 Rohan Varshney
+// SPDX-License-Identifier: LicenseRef-Proprietary
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fetchAndAnalyzeCrate, fetchAndAnalyzeSingleTrack } from './spotifyApi'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('spotifyApi null-safety guards', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('skips local/null-artists tracks on /me/tracks without crashing progress sampling', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/v1/me')) {
+        return jsonResponse({ id: 'user1', display_name: 'DJ Test' })
+      }
+      if (url.includes('/v1/me/tracks')) {
+        return jsonResponse({
+          items: [
+            {
+              added_at: '2026-01-01T00:00:00Z',
+              track: {
+                id: 'local_1',
+                name: 'Local File',
+                is_local: true,
+                artists: null,
+                album: null,
+                duration_ms: 180000,
+              },
+            },
+            {
+              added_at: '2026-01-02T00:00:00Z',
+              track: {
+                id: 'playable_null_artists',
+                name: 'Mystery Dub',
+                is_local: false,
+                artists: null,
+                album: { id: 'alb1', name: 'White Label', images: [] },
+                duration_ms: 240000,
+              },
+            },
+            {
+              added_at: '2026-01-03T00:00:00Z',
+              track: {
+                id: 'playable_normal',
+                name: 'Normal Track',
+                is_local: false,
+                artists: [{ id: 'art1', name: 'Normal Artist' }],
+                album: { id: 'alb2', name: 'LP', images: [] },
+                duration_ms: 210000,
+              },
+            },
+          ],
+          total: 3,
+          limit: 50,
+          offset: 0,
+          next: null,
+        })
+      }
+      if (url.includes('/v1/audio-features')) {
+        return jsonResponse({ error: { status: 403, message: 'Forbidden' } }, 403)
+      }
+      if (url.includes('api.reccobeats.com')) {
+        return jsonResponse({ content: [] })
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    const progressUpdates: string[] = []
+    const crate = await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'liked',
+      onProgress: (p) => {
+        if (p.recentLogs[0]) progressUpdates.push(p.recentLogs[0])
+      },
+    })
+
+    expect(crate.tracks).toHaveLength(2)
+    expect(crate.tracks[0].id).toBe('playable_null_artists')
+    expect(crate.tracks[0].artists).toEqual([])
+    expect(crate.tracks[0].artistNames).toBe('Unknown Artist')
+    expect(crate.tracks[1].id).toBe('playable_normal')
+    expect(crate.tracks[1].artistNames).toBe('Normal Artist')
+    expect(progressUpdates.some((l) => l.includes('Mystery Dub — Unknown'))).toBe(true)
+  })
+
+  it('handles public playlists with local null-artists first items and null artist entries', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/v1/me')) {
+        return jsonResponse({ id: 'user1', display_name: 'DJ Test' })
+      }
+      if (url.includes('/v1/playlists/pl12345678901234567890/items')) {
+        return jsonResponse({ items: [], total: 2, limit: 100, offset: 1, next: null })
+      }
+      if (url.includes('/v1/playlists/pl12345678901234567890')) {
+        return jsonResponse({
+          id: 'pl12345678901234567890',
+          name: 'Test Crate',
+          owner: { display_name: 'Curator' },
+          items: {
+            total: 2,
+            next: null,
+            items: [
+              {
+                added_at: '2026-01-01T00:00:00Z',
+                item: {
+                  id: 'local_pl',
+                  name: 'Local Track',
+                  is_local: true,
+                  artists: null,
+                },
+              },
+              {
+                added_at: '2026-01-02T00:00:00Z',
+                item: {
+                  id: 'trk_pl_1',
+                  name: 'Playlist Gem',
+                  is_local: false,
+                  artists: [null, { id: 'a1', name: 'DJ Test' }],
+                  album: { id: 'alb1', name: 'EP', images: [] },
+                  duration_ms: 200000,
+                },
+              },
+            ],
+          },
+        })
+      }
+      if (url.includes('/v1/audio-features')) {
+        return jsonResponse({ error: { status: 403, message: 'Forbidden' } }, 403)
+      }
+      if (url.includes('api.reccobeats.com')) {
+        return jsonResponse({ content: [] })
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    const crate = await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'playlist',
+      playlistUrl: 'https://open.spotify.com/playlist/pl12345678901234567890',
+      onProgress: () => {},
+    })
+
+    expect(crate.tracks).toHaveLength(1)
+    expect(crate.tracks[0].id).toBe('trk_pl_1')
+    expect(crate.tracks[0].artists).toEqual(['DJ Test'])
+    expect(crate.tracks[0].artistNames).toBe('DJ Test')
+  })
+
+  it('analyzes a single track URL cleanly even when Spotify returns artists: null', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/v1/tracks/5TFD2bmFKGhoCRbX61nXY5')) {
+        return jsonResponse({
+          id: '5TFD2bmFKGhoCRbX61nXY5',
+          name: 'Anchor Song',
+          artists: null,
+          album: { id: 'alb_a', name: 'Single', images: [] },
+          duration_ms: 195000,
+        })
+      }
+      if (url.includes('/v1/audio-features')) {
+        return jsonResponse({ error: { status: 403, message: 'Forbidden' } }, 403)
+      }
+      if (url.includes('api.reccobeats.com')) {
+        return jsonResponse({ content: [] })
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    const track = await fetchAndAnalyzeSingleTrack(
+      'test-token',
+      'https://open.spotify.com/track/5TFD2bmFKGhoCRbX61nXY5?si=89bec7cb02904927',
+    )
+
+    expect(track.id).toBe('5TFD2bmFKGhoCRbX61nXY5')
+    expect(track.artists).toEqual([])
+    expect(track.artistNames).toBe('Unknown Artist')
+    expect(track.bpm).toBeGreaterThan(0)
+    expect(track.camelot).toMatch(/^\d+[AB]$/)
+  })
+})

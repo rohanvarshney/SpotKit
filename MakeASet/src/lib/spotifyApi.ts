@@ -118,6 +118,21 @@ interface RawTrackSeed {
   sources: Set<TrackSourceOrigin>
 }
 
+function getArtistNamesList(
+  track: Pick<SpotifyTrackFull, 'artists'> | null | undefined,
+): string[] {
+  if (!track || !Array.isArray(track.artists)) return []
+  return track.artists
+    .map((a) => (typeof a?.name === 'string' ? a.name.trim() : ''))
+    .filter((name): name is string => Boolean(name))
+}
+
+function getPrimaryArtistName(
+  track: Pick<SpotifyTrackFull, 'artists'> | null | undefined,
+): string {
+  return getArtistNamesList(track)[0] ?? 'Unknown'
+}
+
 function unwrapPlaylistTrack(
   wrapper: RawPlaylistItemWrapper | SpotifyPlaylistTrackItem,
 ): SpotifyTrackFull | null {
@@ -140,17 +155,21 @@ async function fetchLikedTracks(
       nextUrl,
       accessToken,
     )
-    total = page.total || saved.length + page.items.length
-    for (const item of page.items) {
+    const items = Array.isArray(page.items) ? page.items : []
+    total = page.total || saved.length + items.length
+    let sample: SpotifyTrackFull | undefined
+    for (const item of items) {
       if (item?.track && item.track.id && !item.track.is_local) {
         saved.push(item)
+        if (!sample) sample = item.track
       }
     }
-    const sample = page.items[0]?.track
     onProgress(
       saved.length,
       total,
-      sample ? `${sample.name} — ${sample.artists[0]?.name ?? 'Unknown'}` : undefined,
+      sample
+        ? `${sample.name || 'Untitled Track'} — ${getPrimaryArtistName(sample)}`
+        : undefined,
     )
     nextUrl = page.next
   }
@@ -198,7 +217,7 @@ async function fetchPlaylistTracks(
 
   const collected: Array<{ track: SpotifyTrackFull; addedAt?: string }> = []
   const appendWrappers = (wrappers: RawPlaylistItemWrapper[] | undefined) => {
-    if (!wrappers) return
+    if (!Array.isArray(wrappers)) return
     for (const w of wrappers) {
       const trk = unwrapPlaylistTrack(w)
       if (trk) {
@@ -212,7 +231,7 @@ async function fetchPlaylistTracks(
     collected.length,
     total || collected.length,
     collected[0]?.track
-      ? `${collected[0].track.name} — ${collected[0].track.artists[0]?.name ?? 'Unknown'}`
+      ? `${collected[0].track.name || 'Untitled Track'} — ${getPrimaryArtistName(collected[0].track)}`
       : undefined,
   )
 
@@ -240,12 +259,15 @@ async function fetchPlaylistTracks(
       }
     }
 
+    const prevLen = collected.length
     appendWrappers(page.items)
-    const sample = page.items?.[0] ? unwrapPlaylistTrack(page.items[0]) : null
+    const sample = collected[prevLen]?.track ?? null
     onProgress(
       collected.length,
       page.total || total || collected.length,
-      sample ? `${sample.name} — ${sample.artists[0]?.name ?? 'Unknown'}` : undefined,
+      sample
+        ? `${sample.name || 'Untitled Track'} — ${getPrimaryArtistName(sample)}`
+        : undefined,
     )
     nextUrl = page.next
   }
@@ -272,7 +294,7 @@ async function fetchReccoBeatsFeaturesBatch(
   if (tracks.length === 0) return result
 
   const controller = new AbortController()
-  const timeoutId = window.setTimeout(() => controller.abort(), 3800)
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 3800)
 
   try {
     const idsParam = tracks.map((t) => encodeURIComponent(t.id)).join(',')
@@ -337,7 +359,7 @@ async function fetchReccoBeatsFeaturesBatch(
   } catch {
     // ReccoBeats lookup timed out or blocked; deterministic fallback handles remaining tracks
   } finally {
-    window.clearTimeout(timeoutId)
+    globalThis.clearTimeout(timeoutId)
   }
 
   return result
@@ -623,16 +645,19 @@ export async function fetchAndAnalyzeCrate(options: {
       estimatedCount += 1
     }
 
+    const trackName = raw.name || 'Untitled Track'
+    const artistList = getArtistNamesList(raw)
+
     if (idx < 4 || idx === allSeeds.length - 1) {
-      pushLog(`Analyzed: "${raw.name}" → ${camelot} (${musicalKey}) • ${bpm} BPM`)
+      pushLog(`Analyzed: "${trackName}" → ${camelot} (${musicalKey}) • ${bpm} BPM`)
     }
 
     analyzedTracks.push({
       id: raw.id,
       uri: raw.uri || `spotify:track:${raw.id}`,
-      name: raw.name,
-      artists: raw.artists.map((a) => a.name),
-      artistNames: raw.artists.map((a) => a.name).join(', ') || 'Unknown Artist',
+      name: trackName,
+      artists: artistList,
+      artistNames: artistList.join(', ') || 'Unknown Artist',
       albumName: raw.album?.name || 'Unknown Album',
       albumId: raw.album?.id || '',
       albumArtUrl: raw.album?.images?.[0]?.url ?? null,
@@ -703,6 +728,9 @@ export async function fetchAndAnalyzeSingleTrack(
     `/tracks/${trackId}`,
     accessToken,
   )
+  if (!track || !track.id) {
+    throw new Error('Could not load metadata for that Spotify track.')
+  }
 
   let matchedFeature: SpotifyAudioFeatures | null = null
   let featureSource: AudioFeatureSource = 'estimated'
@@ -759,13 +787,15 @@ export async function fetchAndAnalyzeSingleTrack(
 
   const images = track.album?.images ?? []
   const bestImage = images[1]?.url || images[0]?.url || null
+  const trackName = track.name || 'Untitled Track'
+  const artistList = getArtistNamesList(track)
 
   return {
     id: track.id,
     uri: track.uri || `spotify:track:${track.id}`,
-    name: track.name,
-    artists: track.artists.map((a) => a.name),
-    artistNames: track.artists.map((a) => a.name).join(', ') || 'Unknown Artist',
+    name: trackName,
+    artists: artistList,
+    artistNames: artistList.join(', ') || 'Unknown Artist',
     albumName: track.album?.name || 'Single',
     albumId: track.album?.id || '',
     albumArtUrl: bestImage,

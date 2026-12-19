@@ -173,6 +173,26 @@ describe('camelotEngine', () => {
     expect(first.bpm).toBeLessThanOrEqual(129)
   })
 
+  it('handles null artists, null artist entries, and missing track name in estimateTrackAudioFeatures', () => {
+    const nullArtistsTrack = {
+      id: '5TFD2bmFKGhoCRbX61nXY5',
+      name: null,
+      duration_ms: 210000,
+      popularity: 50,
+      artists: null,
+      album: null,
+      external_ids: undefined,
+    }
+    const est1 = estimateTrackAudioFeatures(nullArtistsTrack)
+    const est2 = estimateTrackAudioFeatures({
+      ...nullArtistsTrack,
+      artists: [null],
+    })
+    expect(est1.bpm).toBeGreaterThan(0)
+    expect(est1.camelot).toMatch(/^\d+[AB]$/)
+    expect(est2).toEqual(est1)
+  })
+
   it('builds complete demo crates for liked, preset playlists, custom pasted URLs, and combined mode', () => {
     const likedCrate = buildDemoCrate('liked')
     expect(likedCrate.isDemo).toBe(true)

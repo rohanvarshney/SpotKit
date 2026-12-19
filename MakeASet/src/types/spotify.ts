@@ -60,15 +60,15 @@ export interface SpotifyAlbumSimple {
 export interface SpotifyTrackFull {
   id: string
   uri?: string
-  name: string
-  duration_ms: number
+  name?: string | null
+  duration_ms?: number
   explicit?: boolean
   popularity?: number
   preview_url?: string | null
   external_ids?: { isrc?: string }
   external_urls?: { spotify?: string }
-  artists: SpotifyArtistSimple[]
-  album: SpotifyAlbumSimple
+  artists?: Array<SpotifyArtistSimple | null> | null
+  album?: SpotifyAlbumSimple | null
   is_local?: boolean
   type?: string
 }

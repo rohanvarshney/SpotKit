@@ -236,12 +236,18 @@ export function estimateTrackAudioFeatures(
   danceability: number
   valence: number
 } {
-  const seedKey = `${track.external_ids?.isrc || track.id}::${track.name.toLowerCase()}::${track.artists[0]?.name.toLowerCase() || ''}`
+  const safeName = typeof track.name === 'string' ? track.name : ''
+  const safeArtists = Array.isArray(track.artists)
+    ? track.artists
+        .map((a) => (typeof a?.name === 'string' ? a.name : ''))
+        .filter(Boolean)
+    : []
+  const seedKey = `${track.external_ids?.isrc || track.id}::${safeName.toLowerCase()}::${(safeArtists[0] || '').toLowerCase()}`
   const h1 = fnv1aHash(seedKey)
   const h2 = fnv1aHash(`${seedKey}::key`)
   const h3 = fnv1aHash(`${seedKey}::energy`)
 
-  const textHint = `${track.name} ${track.album?.name || ''} ${track.artists.map((a) => a.name).join(' ')}`.toLowerCase()
+  const textHint = `${safeName} ${track.album?.name || ''} ${safeArtists.join(' ')}`.toLowerCase()
 
   // Infer realistic tempo window from common track/mix cues while keeping deterministic precision
   let minBpm = 94

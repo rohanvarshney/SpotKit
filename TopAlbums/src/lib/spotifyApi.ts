@@ -6,6 +6,7 @@ import type {
   RawLibraryDataset,
   SpotifyAlbumFull,
   SpotifyAlbumSimple,
+  SpotifyArtistSimple,
   SpotifySavedTrackItem,
   SpotifyTrackFull,
   SpotifyTrackSimple,
@@ -479,6 +480,29 @@ export async function fetchArtistImagesBatch(
   return imagesMap
 }
 
+function sanitizeSpotifyTrack(track: SpotifyTrackFull): SpotifyTrackFull {
+  const safeArtists = Array.isArray(track.artists)
+    ? track.artists.filter((a): a is SpotifyArtistSimple => Boolean(a))
+    : []
+  const safeAlbum: SpotifyAlbumSimple = track.album
+    ? {
+        ...track.album,
+        name: track.album.name || 'Unknown Album',
+        artists: Array.isArray(track.album.artists)
+          ? track.album.artists.filter((a): a is SpotifyArtistSimple => Boolean(a))
+          : [],
+        images: Array.isArray(track.album.images) ? track.album.images : [],
+      }
+    : track.album
+
+  return {
+    ...track,
+    name: track.name || 'Untitled Track',
+    artists: safeArtists,
+    album: safeAlbum,
+  }
+}
+
 export async function fetchUserLibraryAndMetadata(
   accessToken: string,
   onProgress: (progress: LoadingProgress) => void,
@@ -516,18 +540,26 @@ export async function fetchUserLibraryAndMetadata(
         nextUrl,
         accessToken,
       )
-    totalLiked = page.total || savedTracks.length + page.items.length
+    const items = Array.isArray(page.items) ? page.items : []
+    totalLiked = page.total || savedTracks.length + items.length
 
-    for (const item of page.items) {
+    let sampleItem: SpotifyTrackFull | null = null
+    for (const item of items) {
       if (item?.track && item.track.album && item.track.id) {
-        savedTracks.push(item)
+        const normalizedTrack = sanitizeSpotifyTrack(item.track)
+        savedTracks.push({
+          ...item,
+          track: normalizedTrack,
+        })
+        if (!sampleItem) {
+          sampleItem = normalizedTrack
+        }
       }
     }
 
-    const sampleItem = page.items[0]?.track
     if (sampleItem) {
       pushRecent(
-        `Liked: "${sampleItem.name}" — ${sampleItem.artists[0]?.name ?? 'Unknown'} (${sampleItem.album.name})`,
+        `Liked: "${sampleItem.name}" — ${sampleItem.artists?.[0]?.name ?? 'Unknown'} (${sampleItem.album?.name ?? 'Unknown Album'})`,
       )
     }
 
@@ -569,8 +601,10 @@ export async function fetchUserLibraryAndMetadata(
         `/me/top/tracks?limit=50&time_range=${range}`,
         accessToken,
       )
-      topPage.items.forEach((track, idx) => {
-        if (!track?.id) return
+      const topItems = Array.isArray(topPage.items) ? topPage.items : []
+      topItems.forEach((rawTrack, idx) => {
+        if (!rawTrack?.id) return
+        const track = sanitizeSpotifyTrack(rawTrack)
         const rank = idx + 1
         const existing = topTracksMap[track.id]
         const rankBoost = (51 - rank) / 50 // 1.0 for #1 down to 0.02 for #50
@@ -578,7 +612,7 @@ export async function fetchUserLibraryAndMetadata(
           topTracksMap[track.id] = {
             trackId: track.id,
             normalizedTitle: normalizeTrackTitle(track.name),
-            primaryArtistName: (track.artists[0]?.name || '').toLowerCase(),
+            primaryArtistName: (track.artists?.[0]?.name || '').toLowerCase(),
             bestRank: rank,
             ranges: [range],
             rankByRange: { [range]: rank },
