@@ -8,6 +8,8 @@ import {
   camelotToPitchAndMode,
   formatDuration,
   getCompatibleCamelotKeys,
+  getMixableBpmBounds,
+  isDirectlyMixableCandidate,
   parsePlaylistId,
   rankRemainingTracksByCohesion,
 } from '../lib/camelotEngine'
@@ -154,9 +156,23 @@ export function MashupFinderView({
     [trackA],
   )
 
+  const anchorBpmBounds = useMemo(
+    () => (trackA ? getMixableBpmBounds(trackA.bpm) : null),
+    [trackA],
+  )
+
+  const mixablePartnerPool = useMemo(() => {
+    if (!trackA) return []
+    return crate.tracks.filter(
+      (track) =>
+        track.id !== trackA.id && isDirectlyMixableCandidate(trackA, track),
+    )
+  }, [crate.tracks, trackA])
+
   const filteredPool = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return crate.tracks.filter((track) => {
+    const basePool = trackA ? mixablePartnerPool : crate.tracks
+    return basePool.filter((track) => {
       if (trackA && track.id === trackA.id) return false
       if (sourceFilter !== 'all' && !track.sources.includes(sourceFilter)) {
         return false
@@ -176,7 +192,15 @@ export function MashupFinderView({
       }
       return true
     })
-  }, [crate.tracks, trackA, searchQuery, camelotFilter, bpmFilter, sourceFilter])
+  }, [
+    crate.tracks,
+    mixablePartnerPool,
+    trackA,
+    searchQuery,
+    camelotFilter,
+    bpmFilter,
+    sourceFilter,
+  ])
 
   const sortedAnchorCandidates = useMemo(() => {
     const copy = [...filteredPool]
@@ -222,9 +246,13 @@ export function MashupFinderView({
     if (crate.tracks.length < 2) return
     const opener =
       crate.tracks.find((t) => t.id === 'demo_t01') ?? crate.tracks[0]
+    const otherTracks = crate.tracks.filter((t) => t.id !== opener.id)
+    const mixableOthers = otherTracks.filter((t) =>
+      isDirectlyMixableCandidate(opener, t),
+    )
     const ranked = rankRemainingTracksByCohesion(
       opener,
-      crate.tracks.filter((t) => t.id !== opener.id),
+      mixableOthers.length > 0 ? mixableOthers : otherTracks,
     )
     onSelectTrackA(opener)
     if (ranked.length > 0) {
@@ -233,11 +261,8 @@ export function MashupFinderView({
   }
 
   const handlePickTopPartner = () => {
-    if (!trackA) return
-    const ranked = rankRemainingTracksByCohesion(
-      trackA,
-      crate.tracks.filter((t) => t.id !== trackA.id),
-    )
+    if (!trackA || mixablePartnerPool.length === 0) return
+    const ranked = rankRemainingTracksByCohesion(trackA, mixablePartnerPool)
     if (ranked.length > 0) {
       onSelectTrackB(ranked[0].track)
     }
@@ -803,6 +828,7 @@ export function MashupFinderView({
                 type="button"
                 className="button spotifyBtn small"
                 onClick={handlePickTopPartner}
+                disabled={mixablePartnerPool.length === 0}
               >
                 ⚡ Pick #1 Best Mashup
               </button>
@@ -822,7 +848,7 @@ export function MashupFinderView({
           {compatibleKeys && (
             <div className="camelotWheelBox mashupCompatBox">
               <span className="camelotWheelLabel">
-                Best harmonic matches for {trackA.camelot}:
+                Mixable targets for {trackA.camelot} • {trackA.bpm} BPM:
               </span>
               <div className="compatPills">
                 <span className="compatPill exact">
@@ -835,6 +861,12 @@ export function MashupFinderView({
                   ±1 Fifth: {compatibleKeys.fifthDown} /{' '}
                   {compatibleKeys.fifthUp}
                 </span>
+                <span className="compatPill">≤2 Semitones</span>
+                {anchorBpmBounds && (
+                  <span className="compatPill bpm">
+                    BPM (±15%): {anchorBpmBounds.minBpm}–{anchorBpmBounds.maxBpm}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -977,13 +1009,13 @@ export function MashupFinderView({
           <div>
             <h3>
               {trackA
-                ? `Mashup Partners Ranked by Compatibility (${rankedPartners.length.toLocaleString()} available)`
+                ? `Mixable Mashup Partners (${rankedPartners.length.toLocaleString()} matching)`
                 : `Pick Song A from Your Crate (${sortedAnchorCandidates.length.toLocaleString()} shown)`}
             </h3>
             <p className="mutedSmall">
-              {trackA
-                ? `Click any track to inspect its mashup compatibility with "${trackA.name}" and download a PNG visual.`
-                : 'Select your anchor song, then MakeASet ranks every track in your crate by harmonic key, BPM, and energy.'}
+              {trackA && anchorBpmBounds
+                ? `Showing crate songs directly harmonically mixable (Camelot compatible or ≤2 semitones) and within ±15% BPM (${anchorBpmBounds.minBpm}–${anchorBpmBounds.maxBpm} BPM) of "${trackA.name}".`
+                : 'Select your anchor song, then MakeASet finds directly mixable partners by harmonic key and ±15% BPM.'}
             </p>
           </div>
         </div>
@@ -1075,8 +1107,24 @@ export function MashupFinderView({
           )
         ) : rankedPartners.length === 0 ? (
           <div className="emptyStateCard">
-            No mashup partners match your current filters. Clear search or
-            key/BPM filters to see all ranked tracks.
+            {mixablePartnerPool.length === 0 ? (
+              <>
+                No tracks in this crate are directly harmonically mixable
+                (Camelot compatible or ≤2 semitones) and within ±15% BPM
+                {anchorBpmBounds
+                  ? ` (${anchorBpmBounds.minBpm}–${anchorBpmBounds.maxBpm} BPM)`
+                  : ''}{' '}
+                of &ldquo;{trackA.name}&rdquo;. Try picking a different Song A,
+                switching crates, or tuning Song A&apos;s Key/BPM.
+              </>
+            ) : (
+              <>
+                No mixable mashup partners match your current search or key/BPM
+                filters. Clear filters to see all{' '}
+                {mixablePartnerPool.length.toLocaleString()} directly mixable
+                tracks.
+              </>
+            )}
           </div>
         ) : (
           <>

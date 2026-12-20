@@ -1398,6 +1398,11 @@
   border-color: rgba(168, 85, 247, 0.35);
 }
 
+.targetChip.bpm {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
 /* Badges */
 .camelotBadge {
   font-family: var(--mono);
@@ -1556,6 +1561,32 @@
 .sectionHeaderRow h3 {
   font-size: 16px;
   font-weight: 750;
+}
+
+.sectionHeaderMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.beyondFilterDivider {
+  margin: 20px 0 12px;
+  padding-top: 16px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.beyondFilterLabel {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.65);
 }
 
 .candidateListSection {
@@ -1845,6 +1876,14 @@
   text-align: center;
   padding: 32px;
   color: rgba(255, 255, 255, 0.65);
+}
+
+.emptyStateActions {
+  margin-top: 14px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 /* Final Tracklist Summary View */
@@ -2647,6 +2686,12 @@
   color: #d8b4fe;
   background: rgba(168, 85, 247, 0.12);
   border-color: rgba(168, 85, 247, 0.35);
+}
+
+.compatPill.bpm {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.35);
 }
 
 /* Filter Bar & External Track Card */

@@ -8,6 +8,10 @@ import {
   computeCohesionScore,
   estimateTrackAudioFeatures,
   getCompatibleCamelotKeys,
+  getMixableBpmBounds,
+  isDirectlyHarmonicallyMixable,
+  isDirectlyMixableCandidate,
+  isWithinBpmRange,
   parsePlaylistId,
   pitchAndModeToCamelot,
   rankRemainingTracksByCohesion,
@@ -284,5 +288,101 @@ describe('camelotEngine', () => {
       albumArtUrl: 'https://i.scdn.co/image/ab67616d0000b273realcover',
     })
     expect(syntheticTrack.fallbackAlbumArtUrl).toBeUndefined()
+  })
+
+  it('filters directly harmonically mixable keys (Camelot compatible or <= 2 semitones)', () => {
+    const anchor8A = makeTrack({ id: 'a8', camelot: '8A' })
+    const expected8A = new Set([
+      '8A',
+      '8B',
+      '7A',
+      '9A',
+      '1A',
+      '1B',
+      '3A',
+      '3B',
+      '6A',
+      '6B',
+      '10A',
+      '10B',
+    ])
+    const actual8A = ALL_CAMELOT_CODES.filter((code) =>
+      isDirectlyHarmonicallyMixable(anchor8A, { camelot: code }),
+    )
+    expect(new Set(actual8A)).toEqual(expected8A)
+    expect(actual8A).toHaveLength(12)
+
+    // Diagonal (±1 wheel opposite mode) and ±3 semitones should be excluded
+    expect(isDirectlyHarmonicallyMixable(anchor8A, { camelot: '7B' })).toBe(false)
+    expect(isDirectlyHarmonicallyMixable(anchor8A, { camelot: '9B' })).toBe(false)
+    expect(isDirectlyHarmonicallyMixable(anchor8A, { camelot: '5A' })).toBe(false)
+    expect(isDirectlyHarmonicallyMixable(anchor8A, { camelot: '11A' })).toBe(false)
+
+    // Wrap-around check on 12B (E major)
+    const anchor12B = makeTrack({ id: 'b12', camelot: '12B' })
+    const expected12B = new Set([
+      '12B',
+      '12A',
+      '11B',
+      '1B',
+      '5A',
+      '5B',
+      '7A',
+      '7B',
+      '2A',
+      '2B',
+      '10A',
+      '10B',
+    ])
+    const actual12B = ALL_CAMELOT_CODES.filter((code) =>
+      isDirectlyHarmonicallyMixable(anchor12B, { camelot: code }),
+    )
+    expect(new Set(actual12B)).toEqual(expected12B)
+
+    // Symmetry check across all Camelot pairs
+    for (const a of ALL_CAMELOT_CODES) {
+      for (const b of ALL_CAMELOT_CODES) {
+        expect(
+          isDirectlyHarmonicallyMixable({ camelot: a }, { camelot: b }),
+        ).toBe(isDirectlyHarmonicallyMixable({ camelot: b }, { camelot: a }))
+      }
+    }
+  })
+
+  it('filters straight BPM within ±15% without half/double-time matches', () => {
+    expect(isWithinBpmRange(120, 102)).toBe(true)
+    expect(isWithinBpmRange(120, 138)).toBe(true)
+    expect(isWithinBpmRange(120, 101)).toBe(false)
+    expect(isWithinBpmRange(120, 139)).toBe(false)
+
+    expect(isWithinBpmRange(100, 85)).toBe(true)
+    expect(isWithinBpmRange(100, 115)).toBe(true)
+    expect(isWithinBpmRange(100, 84)).toBe(false)
+    expect(isWithinBpmRange(100, 116)).toBe(false)
+
+    // Half-time and double-time are excluded
+    expect(isWithinBpmRange(128, 64)).toBe(false)
+    expect(isWithinBpmRange(80, 160)).toBe(false)
+
+    // Non-positive or invalid BPMs
+    expect(isWithinBpmRange(0, 120)).toBe(false)
+    expect(isWithinBpmRange(120, 0)).toBe(false)
+    expect(isWithinBpmRange(120, -120)).toBe(false)
+
+    expect(getMixableBpmBounds(120)).toEqual({ minBpm: 102, maxBpm: 138 })
+    expect(getMixableBpmBounds(124)).toEqual({ minBpm: 106, maxBpm: 142 })
+  })
+
+  it('requires both harmonic mixability and ±15% BPM in isDirectlyMixableCandidate', () => {
+    const anchor = makeTrack({ id: 'a', camelot: '8A', bpm: 120 })
+    expect(
+      isDirectlyMixableCandidate(anchor, { camelot: '1A', bpm: 124 }),
+    ).toBe(true)
+    expect(
+      isDirectlyMixableCandidate(anchor, { camelot: '8A', bpm: 145 }),
+    ).toBe(false)
+    expect(
+      isDirectlyMixableCandidate(anchor, { camelot: '5A', bpm: 120 }),
+    ).toBe(false)
   })
 })

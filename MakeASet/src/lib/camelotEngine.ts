@@ -152,6 +152,87 @@ export function getCompatibleCamelotKeys(code: CamelotCode): {
   }
 }
 
+export const DIRECT_MIX_MAX_SEMITONES = 2
+export const DIRECT_MIX_MAX_BPM_PCT = 0.15
+
+/**
+ * Returns true if `candidate` is directly harmonically mixable with `anchor`:
+ * either a direct Camelot match (Exact, Relative Major/Minor, or ±1 Fifth)
+ * or within `maxSemitones` (default 2) of the anchor key or its relative key.
+ */
+export function isDirectlyHarmonicallyMixable(
+  anchor: Pick<AnalyzedTrack, 'camelot'>,
+  candidate: Pick<AnalyzedTrack, 'camelot'>,
+  maxSemitones = DIRECT_MIX_MAX_SEMITONES,
+): boolean {
+  const fromCam = parseCamelotCode(anchor.camelot)
+  const toCam = parseCamelotCode(candidate.camelot)
+
+  const rawWheelDiff = Math.abs(fromCam.num - toCam.num)
+  const wheelDistance = Math.min(rawWheelDiff, 12 - rawWheelDiff)
+  const sameMode = fromCam.letter === toCam.letter
+
+  if (wheelDistance === 0 || (wheelDistance === 1 && sameMode)) {
+    return true
+  }
+
+  const anchorRefCode = `${fromCam.num}${toCam.letter}` as CamelotCode
+  const anchorRefPitch = camelotToPitchAndMode(anchorRefCode).pitchClass
+  const candidatePitch = camelotToPitchAndMode(candidate.camelot).pitchClass
+  const rawPitchDiff = Math.abs(anchorRefPitch - candidatePitch)
+  const semitoneDistance = Math.min(rawPitchDiff, 12 - rawPitchDiff)
+
+  return semitoneDistance <= maxSemitones
+}
+
+/**
+ * Returns true if `candidateBpm` is within ±`maxBpmPct` (default 15%) of `anchorBpm`
+ * using straight BPM comparison (no half/double-time).
+ */
+export function isWithinBpmRange(
+  anchorBpm: number,
+  candidateBpm: number,
+  maxBpmPct = DIRECT_MIX_MAX_BPM_PCT,
+): boolean {
+  if (
+    !Number.isFinite(anchorBpm) ||
+    !Number.isFinite(candidateBpm) ||
+    anchorBpm <= 0 ||
+    candidateBpm <= 0
+  ) {
+    return false
+  }
+  return Math.abs(candidateBpm - anchorBpm) <= anchorBpm * maxBpmPct + 1e-9
+}
+
+/**
+ * Returns true if `candidate` is both directly harmonically mixable and
+ * within straight ±15% BPM of `anchor`.
+ */
+export function isDirectlyMixableCandidate(
+  anchor: Pick<AnalyzedTrack, 'camelot' | 'bpm'>,
+  candidate: Pick<AnalyzedTrack, 'camelot' | 'bpm'>,
+  options?: { maxSemitones?: number; maxBpmPct?: number },
+): boolean {
+  return (
+    isDirectlyHarmonicallyMixable(anchor, candidate, options?.maxSemitones) &&
+    isWithinBpmRange(anchor.bpm, candidate.bpm, options?.maxBpmPct)
+  )
+}
+
+/**
+ * Computes inclusive integer BPM bounds for straight ±`maxBpmPct` around `anchorBpm`.
+ */
+export function getMixableBpmBounds(
+  anchorBpm: number,
+  maxBpmPct = DIRECT_MIX_MAX_BPM_PCT,
+): { minBpm: number; maxBpm: number } {
+  return {
+    minBpm: Math.max(1, Math.ceil(anchorBpm * (1 - maxBpmPct) - 1e-9)),
+    maxBpm: Math.max(1, Math.floor(anchorBpm * (1 + maxBpmPct) + 1e-9)),
+  }
+}
+
 /**
  * Extracts a Spotify Playlist ID from a public URL, URI, or raw 22-char ID.
  * Supports:

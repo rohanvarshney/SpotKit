@@ -8,6 +8,8 @@ import {
   camelotToPitchAndMode,
   formatDuration,
   getCompatibleCamelotKeys,
+  getMixableBpmBounds,
+  isDirectlyMixableCandidate,
   parsePlaylistId,
   rankRemainingTracksByCohesion,
 } from '../lib/camelotEngine'
@@ -21,6 +23,7 @@ import type {
   AnalyzedTrack,
   CamelotCode,
   CohesionTier,
+  RankedCandidate,
   SourceMode,
 } from '../types/spotify'
 
@@ -59,6 +62,8 @@ type OpenerSort =
 
 type BpmFilter = 'all' | 'slow' | 'mid' | 'house' | 'fast'
 type SourceFilter = 'all' | 'liked' | 'playlist'
+
+const MANUAL_PAGE_SIZE = 120
 
 function tierLabel(tier: CohesionTier): string {
   switch (tier) {
@@ -116,9 +121,29 @@ export function SetBuilderView({
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null)
   const [editBpm, setEditBpm] = useState<string>('')
   const [editCamelot, setEditCamelot] = useState<CamelotCode>('8A')
+  const [expandedAnchorKey, setExpandedAnchorKey] = useState<string | null>(null)
+  const [mixableLimitState, setMixableLimitState] = useState<{
+    key: string
+    limit: number
+  }>({ key: '', limit: MANUAL_PAGE_SIZE })
+  const [otherLimitState, setOtherLimitState] = useState<{
+    key: string
+    limit: number
+  }>({ key: '', limit: MANUAL_PAGE_SIZE })
 
   const hasStarted = setTracks.length > 0
   const currentAnchor = hasStarted ? setTracks[setTracks.length - 1] : null
+  const anchorKey = currentAnchor ? `${currentAnchor.id}:${setTracks.length}` : ''
+  const showBeyondFilter = Boolean(anchorKey) && expandedAnchorKey === anchorKey
+  const paginationKey = `${anchorKey}|${searchQuery}`
+  const visibleMixableLimit =
+    mixableLimitState.key === paginationKey
+      ? mixableLimitState.limit
+      : MANUAL_PAGE_SIZE
+  const visibleOtherLimit =
+    otherLimitState.key === paginationKey
+      ? otherLimitState.limit
+      : MANUAL_PAGE_SIZE
   const chosenIds = useMemo(
     () => new Set(setTracks.map((t) => t.id)),
     [setTracks],
@@ -173,16 +198,49 @@ export function SetBuilderView({
     openerSort,
   ])
 
-  const rankedRemaining = useMemo(() => {
+  const anchorBpmBounds = useMemo(
+    () => (currentAnchor ? getMixableBpmBounds(currentAnchor.bpm) : null),
+    [currentAnchor],
+  )
+
+  const searchFilteredRemaining = useMemo(() => {
     if (!currentAnchor) return []
-    const ranked = rankRemainingTracksByCohesion(currentAnchor, remainingTracks)
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return ranked
-    return ranked.filter(({ track }) => {
+    if (!q) return remainingTracks
+    return remainingTracks.filter((track) => {
       const haystack = `${track.name} ${track.artistNames} ${track.albumName} ${track.camelot} ${track.musicalKey} ${track.vibeTags || ''}`.toLowerCase()
       return haystack.includes(q)
     })
   }, [currentAnchor, remainingTracks, searchQuery])
+
+  const { mixableRemaining, otherRemaining } = useMemo(() => {
+    if (!currentAnchor) {
+      return {
+        mixableRemaining: [] as AnalyzedTrack[],
+        otherRemaining: [] as AnalyzedTrack[],
+      }
+    }
+    const mixable: AnalyzedTrack[] = []
+    const other: AnalyzedTrack[] = []
+    for (const track of searchFilteredRemaining) {
+      if (isDirectlyMixableCandidate(currentAnchor, track)) {
+        mixable.push(track)
+      } else {
+        other.push(track)
+      }
+    }
+    return { mixableRemaining: mixable, otherRemaining: other }
+  }, [currentAnchor, searchFilteredRemaining])
+
+  const rankedMixable = useMemo(() => {
+    if (!currentAnchor) return []
+    return rankRemainingTracksByCohesion(currentAnchor, mixableRemaining)
+  }, [currentAnchor, mixableRemaining])
+
+  const rankedOther = useMemo(() => {
+    if (!currentAnchor || !showBeyondFilter) return []
+    return rankRemainingTracksByCohesion(currentAnchor, otherRemaining)
+  }, [currentAnchor, showBeyondFilter, otherRemaining])
 
   const compatibleKeys = useMemo(
     () => (currentAnchor ? getCompatibleCamelotKeys(currentAnchor.camelot) : null),
@@ -222,10 +280,138 @@ export function SetBuilderView({
     setBpmFilter('all')
     setSourceFilter('all')
     setEditingTrackId(null)
+    setExpandedAnchorKey(null)
     onSwitchDemoSource(nextMode, nextPlaylistUrl, false)
   }
 
   const showEstimationNote = crate.featureSummary.estimated > 0
+
+  const renderRankedRow = (
+    { track, cohesion }: RankedCandidate,
+    rankIdx: number,
+  ) => (
+    <div
+      key={track.id}
+      className={`rankedRow tier-${cohesion.tier}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        setSearchQuery('')
+        onSelectTrack(track)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          setSearchQuery('')
+          onSelectTrack(track)
+        }
+      }}
+    >
+      <div className="rankedLeft">
+        <div className="rankIndex">#{rankIdx + 1}</div>
+        {track.albumArtUrl ? (
+          <img
+            src={track.albumArtUrl}
+            alt={track.albumName}
+            className="trackThumbSmall"
+            loading="lazy"
+            onError={(e) =>
+              applyFallbackImageOnError(
+                e.currentTarget,
+                track.fallbackAlbumArtUrl,
+              )
+            }
+          />
+        ) : (
+          <div className="trackThumbSmall placeholderArt">🎵</div>
+        )}
+        <div className="rankedTrackInfo">
+          <div className="trackTitle">{track.name}</div>
+          <div className="trackArtist">
+            {track.artistNames} • {track.albumName} (
+            {formatDuration(track.durationMs)})
+          </div>
+          <div className="cohesionReasonsRow">
+            <span className="reasonChip">
+              🎡 {cohesion.harmonicLabel} ({cohesion.harmonicScore}/50)
+            </span>
+            <span className="reasonChip">
+              ⏱️ {cohesion.bpmLabel} ({cohesion.bpmScore}/40)
+            </span>
+            <span className="reasonChip">
+              ⚡ Energy {Math.round(track.energy * 100)}% ({cohesion.energyScore}/10)
+            </span>
+            <button
+              type="button"
+              className="inlineEditBtn"
+              onClick={(e) => openEditor(track, e)}
+            >
+              ✎ Tune
+            </button>
+          </div>
+
+          {editingTrackId === track.id && (
+            <form
+              className="inlineEditForm"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => saveEditor(track.id, e)}
+            >
+              <label className="inlineEditField">
+                BPM
+                <input
+                  type="number"
+                  min={45}
+                  max={220}
+                  className="input smallInput"
+                  value={editBpm}
+                  onChange={(e) => setEditBpm(e.target.value)}
+                />
+              </label>
+              <label className="inlineEditField">
+                Song Key
+                <select
+                  className="select smallInput"
+                  value={editCamelot}
+                  onChange={(e) =>
+                    setEditCamelot(e.target.value as CamelotCode)
+                  }
+                >
+                  {ALL_CAMELOT_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {code} ({camelotToPitchAndMode(code).musicalKey})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" className="button spotifyBtn small">
+                Save
+              </button>
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => setEditingTrackId(null)}
+              >
+                ✕
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      <div className="rankedRight">
+        <div className="rankedBadges">
+          <span className="camelotBadge">
+            {track.camelot} ({track.musicalKey})
+          </span>
+          <span className="bpmBadge">{track.bpm} BPM</span>
+        </div>
+        <div className={`cohesionScorePill tier-${cohesion.tier}`}>
+          <span className="cohesionPct">{cohesion.totalScore}%</span>
+          <span className="cohesionSub">{tierLabel(cohesion.tier)}</span>
+        </div>
+      </div>
+    </div>
+  )
 
   return (
     <div className="builderWrap">
@@ -462,8 +648,15 @@ export function SetBuilderView({
           <div className="anchorLabelRow">
             <span className="anchorBadge">ACTIVE ANCHOR (NEWEST SELECTION)</span>
             <span className="mutedSmall">
-              All {rankedRemaining.length.toLocaleString()} remaining songs below
-              are sorted by Cohesion Score against this track
+              Showing {rankedMixable.length.toLocaleString()} directly mixable
+              songs (≤2 semitones
+              {anchorBpmBounds
+                ? `, ${anchorBpmBounds.minBpm}–${anchorBpmBounds.maxBpm} BPM`
+                : ''}
+              ) out of {remainingTracks.length.toLocaleString()} remaining
+              {showBeyondFilter && rankedOther.length > 0
+                ? ` (+ ${rankedOther.length.toLocaleString()} more shown below)`
+                : ''}
             </span>
           </div>
 
@@ -523,6 +716,14 @@ export function SetBuilderView({
                 <span className="targetChip fifth" title="±1 Fifth (44/50 harmonic)">
                   ±1 Fifth: {compatibleKeys.fifthDown} / {compatibleKeys.fifthUp}
                 </span>
+                {anchorBpmBounds && (
+                  <span
+                    className="targetChip bpm"
+                    title="Straight BPM within ±15% of anchor"
+                  >
+                    ±15% BPM: {anchorBpmBounds.minBpm}–{anchorBpmBounds.maxBpm}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -811,18 +1012,53 @@ export function SetBuilderView({
               Next Track Options — Ranked by Cohesion After &ldquo;
               {currentAnchor?.name}&rdquo;
             </h3>
-            <span className="mutedSmall">
-              {rankedRemaining.length.toLocaleString()} remaining
-            </span>
+            <div className="sectionHeaderMeta">
+              <span className="mutedSmall">
+                {rankedMixable.length.toLocaleString()} directly mixable
+                {!showBeyondFilter && otherRemaining.length > 0
+                  ? ` • ${otherRemaining.length.toLocaleString()} outside filter`
+                  : ''}
+              </span>
+              {showBeyondFilter && (
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() => setExpandedAnchorKey(null)}
+                >
+                  Show mixable only
+                </button>
+              )}
+            </div>
           </div>
 
-          {rankedRemaining.length === 0 ? (
+          {rankedMixable.length === 0 && !showBeyondFilter ? (
             <div className="card emptyStateCard">
               {remainingTracks.length === 0 ? (
                 <>
                   You&apos;ve included every track in your crate! Click{' '}
                   <strong>🏁 End Set</strong> above to review and save your
                   playlist.
+                </>
+              ) : otherRemaining.length > 0 ? (
+                <>
+                  <div>
+                    No remaining songs{searchQuery ? ` matching "${searchQuery}"` : ''} are
+                    directly harmonically mixable (≤2 semitones) and within
+                    ±15% BPM
+                    {anchorBpmBounds
+                      ? ` (${anchorBpmBounds.minBpm}–${anchorBpmBounds.maxBpm} BPM)`
+                      : ''}{' '}
+                    of &ldquo;{currentAnchor?.name}&rdquo;.
+                  </div>
+                  <div className="emptyStateActions">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={() => setExpandedAnchorKey(anchorKey)}
+                    >
+                      See more ({otherRemaining.length.toLocaleString()} outside filter)
+                    </button>
+                  </div>
                 </>
               ) : (
                 <>
@@ -832,133 +1068,108 @@ export function SetBuilderView({
               )}
             </div>
           ) : (
-            <div className="rankedList">
-              {rankedRemaining.slice(0, 120).map(({ track, cohesion }, rankIdx) => (
-                <div
-                  key={track.id}
-                  className={`rankedRow tier-${cohesion.tier}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setSearchQuery('')
-                    onSelectTrack(track)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setSearchQuery('')
-                      onSelectTrack(track)
-                    }
-                  }}
-                >
-                  <div className="rankedLeft">
-                    <div className="rankIndex">#{rankIdx + 1}</div>
-                    {track.albumArtUrl ? (
-                      <img
-                        src={track.albumArtUrl}
-                        alt={track.albumName}
-                        className="trackThumbSmall"
-                        loading="lazy"
-                        onError={(e) =>
-                          applyFallbackImageOnError(
-                            e.currentTarget,
-                            track.fallbackAlbumArtUrl,
-                          )
-                        }
-                      />
-                    ) : (
-                      <div className="trackThumbSmall placeholderArt">🎵</div>
-                    )}
-                    <div className="rankedTrackInfo">
-                      <div className="trackTitle">{track.name}</div>
-                      <div className="trackArtist">
-                        {track.artistNames} • {track.albumName} (
-                        {formatDuration(track.durationMs)})
-                      </div>
-                      <div className="cohesionReasonsRow">
-                        <span className="reasonChip">
-                          🎡 {cohesion.harmonicLabel} ({cohesion.harmonicScore}/50)
-                        </span>
-                        <span className="reasonChip">
-                          ⏱️ {cohesion.bpmLabel} ({cohesion.bpmScore}/40)
-                        </span>
-                        <span className="reasonChip">
-                          ⚡ Energy {Math.round(track.energy * 100)}% ({cohesion.energyScore}/10)
-                        </span>
+            <>
+              {rankedMixable.length > 0 && (
+                <>
+                  <div className="rankedList">
+                    {rankedMixable
+                      .slice(0, visibleMixableLimit)
+                      .map((item, rankIdx) => renderRankedRow(item, rankIdx))}
+                  </div>
+                  {(rankedMixable.length > visibleMixableLimit ||
+                    (!showBeyondFilter && otherRemaining.length > 0)) && (
+                    <div className="loadMoreRow">
+                      {rankedMixable.length > visibleMixableLimit && (
                         <button
                           type="button"
-                          className="inlineEditBtn"
-                          onClick={(e) => openEditor(track, e)}
+                          className="button secondary small"
+                          onClick={() =>
+                            setMixableLimitState({
+                              key: paginationKey,
+                              limit: visibleMixableLimit + MANUAL_PAGE_SIZE,
+                            })
+                          }
                         >
-                          ✎ Tune
+                          Show{' '}
+                          {Math.min(
+                            MANUAL_PAGE_SIZE,
+                            rankedMixable.length - visibleMixableLimit,
+                          ).toLocaleString()}{' '}
+                          More Mixable (
+                          {(
+                            rankedMixable.length - visibleMixableLimit
+                          ).toLocaleString()}{' '}
+                          remaining)
                         </button>
-                      </div>
-
-                      {editingTrackId === track.id && (
-                        <form
-                          className="inlineEditForm"
-                          onClick={(e) => e.stopPropagation()}
-                          onSubmit={(e) => saveEditor(track.id, e)}
+                      )}
+                      {!showBeyondFilter && otherRemaining.length > 0 && (
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          onClick={() => setExpandedAnchorKey(anchorKey)}
                         >
-                          <label className="inlineEditField">
-                            BPM
-                            <input
-                              type="number"
-                              min={45}
-                              max={220}
-                              className="input smallInput"
-                              value={editBpm}
-                              onChange={(e) => setEditBpm(e.target.value)}
-                            />
-                          </label>
-                          <label className="inlineEditField">
-                            Song Key
-                            <select
-                              className="select smallInput"
-                              value={editCamelot}
-                              onChange={(e) =>
-                                setEditCamelot(e.target.value as CamelotCode)
-                              }
-                            >
-                              {ALL_CAMELOT_CODES.map((code) => (
-                                <option key={code} value={code}>
-                                  {code} ({camelotToPitchAndMode(code).musicalKey})
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <button type="submit" className="button spotifyBtn small">
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className="button secondary small"
-                            onClick={() => setEditingTrackId(null)}
-                          >
-                            ✕
-                          </button>
-                        </form>
+                          See more ({otherRemaining.length.toLocaleString()}{' '}
+                          {rankedMixable.length > visibleMixableLimit
+                            ? 'outside filter'
+                            : 'songs outside key/BPM filter'}
+                          )
+                        </button>
                       )}
                     </div>
-                  </div>
+                  )}
+                </>
+              )}
 
-                  <div className="rankedRight">
-                    <div className="rankedBadges">
-                      <span className="camelotBadge">
-                        {track.camelot} ({track.musicalKey})
-                      </span>
-                      <span className="bpmBadge">{track.bpm} BPM</span>
-                    </div>
-                    <div className={`cohesionScorePill tier-${cohesion.tier}`}>
-                      <span className="cohesionPct">{cohesion.totalScore}%</span>
-                      <span className="cohesionSub">
-                        {tierLabel(cohesion.tier)}
-                      </span>
-                    </div>
+              {showBeyondFilter && rankedOther.length > 0 && (
+                <>
+                  <div className="beyondFilterDivider">
+                    <span className="beyondFilterLabel">
+                      Beyond Direct Key &amp; ±15% BPM Filter (
+                      {rankedOther.length.toLocaleString()})
+                    </span>
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={() => setExpandedAnchorKey(null)}
+                    >
+                      Show mixable only
+                    </button>
                   </div>
-                </div>
-              ))}
-            </div>
+                  <div className="rankedList">
+                    {rankedOther
+                      .slice(0, visibleOtherLimit)
+                      .map((item, idx) =>
+                        renderRankedRow(item, rankedMixable.length + idx),
+                      )}
+                  </div>
+                  {rankedOther.length > visibleOtherLimit && (
+                    <div className="loadMoreRow">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        onClick={() =>
+                          setOtherLimitState({
+                            key: paginationKey,
+                            limit: visibleOtherLimit + MANUAL_PAGE_SIZE,
+                          })
+                        }
+                      >
+                        Show{' '}
+                        {Math.min(
+                          MANUAL_PAGE_SIZE,
+                          rankedOther.length - visibleOtherLimit,
+                        ).toLocaleString()}{' '}
+                        More (
+                        {(
+                          rankedOther.length - visibleOtherLimit
+                        ).toLocaleString()}{' '}
+                        remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
           )}
         </div>
       )}
