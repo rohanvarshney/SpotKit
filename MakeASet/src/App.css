@@ -20,11 +20,10 @@
 }
 
 .headerRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
 }
 
 .headerBrandGroup {
@@ -32,6 +31,24 @@
   align-items: center;
   gap: 18px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.headerRow > .brandBreakLogos {
+  justify-self: center;
+}
+
+.headerActions {
+  justify-self: end;
+}
+
+@media (max-width: 900px) {
+  .headerRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
 }
 
 .brandTitle {
@@ -230,7 +247,8 @@
   color: #fff;
 }
 
-.smallInput {
+.smallInput,
+.smallSelect {
   padding: 6px 8px;
   font-size: 12px;
 }
@@ -476,12 +494,108 @@
 
 /* Source Confirmation Dialog */
 .dialogContainer {
-  max-width: 820px;
+  max-width: 680px;
   margin: 24px auto 0;
 }
 
 .dialogCard {
-  padding: 32px;
+  padding: 28px 30px;
+}
+
+.setupFieldGroup {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setupFieldLabel {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.segmentedControl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+@media (max-width: 520px) {
+  .segmentedControl {
+    grid-template-columns: 1fr;
+  }
+}
+
+.segmentedOption {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.segmentedOption:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.segmentedOption.selected {
+  background: rgba(30, 215, 96, 0.14);
+  border-color: rgba(30, 215, 96, 0.45);
+  color: #ecfdf5;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+.setupFieldHint {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.62);
+  line-height: 1.45;
+}
+
+.advancedDisclosure {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.advancedSummaryPill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.advancedSummaryPill.active {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+}
+
+.advancedPanel {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .dialogTopRow {
@@ -998,6 +1112,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+  width: 100%;
 }
 
 .builderToolbarCard {
@@ -1373,13 +1489,13 @@
 
 .openerFilterGrid {
   display: grid;
-  grid-template-columns: 1.8fr 1fr 1fr 1fr;
+  grid-template-columns: minmax(0, 1.8fr) repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
 @media (max-width: 860px) {
   .openerFilterGrid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1442,22 +1558,16 @@
   font-weight: 750;
 }
 
+.candidateListSection {
+  min-width: 0;
+  width: 100%;
+}
+
 .tracksGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-
-@media (max-width: 940px) {
-  .tracksGrid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 620px) {
-  .tracksGrid {
-    grid-template-columns: 1fr;
-  }
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: 14px;
+  width: 100%;
 }
 
 .trackCard {
@@ -1470,6 +1580,9 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .trackCard:hover {
@@ -1482,6 +1595,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
 .trackThumb {
@@ -1549,6 +1663,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
   padding-top: 6px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
@@ -1563,11 +1680,11 @@
 .rankedList {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .rankedRow {
-  padding: 14px 16px;
+  padding: 15px 18px;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1625,7 +1742,8 @@
   font-size: 12px;
   font-weight: 800;
   color: rgba(255, 255, 255, 0.45);
-  width: 28px;
+  min-width: 34px;
+  width: auto;
   flex-shrink: 0;
 }
 
@@ -2399,7 +2517,368 @@
 .mashupWrap {
   display: flex;
   flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  width: 100%;
+}
+
+/* Step 2 Anchor Banner */
+.mashupWrap .anchorCard {
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
   gap: 18px;
+}
+
+.anchorTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.anchorTrackBlock {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mashupWrap .anchorArt {
+  width: 72px;
+  height: 72px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.anchorTrackDetails {
+  min-width: 0;
+  flex: 1;
+}
+
+.anchorEyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c4b5fd;
+  margin-bottom: 4px;
+}
+
+.mashupWrap .anchorTitle {
+  font-size: 20px;
+  font-weight: 850;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mashupWrap .anchorArtist {
+  font-size: 13.5px;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.anchorMetaPills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.anchorControls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.mashupCompatBox {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+}
+
+.mashupCompatBox .camelotWheelLabel {
+  margin-bottom: 0;
+}
+
+.compatPills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.compatPill {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.compatPill.exact {
+  color: #4ade80;
+  background: rgba(30, 215, 96, 0.12);
+  border-color: rgba(30, 215, 96, 0.35);
+}
+
+.compatPill.rel {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.compatPill.fifth {
+  color: #d8b4fe;
+  background: rgba(168, 85, 247, 0.12);
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
+/* Filter Bar & External Track Card */
+.filterBarCard {
+  padding: 18px 20px;
+}
+
+.filterGrid {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filterGrid .input {
+  flex: 2 1 280px;
+  width: auto;
+  min-width: 220px;
+  min-height: 42px;
+  padding: 10px 14px;
+}
+
+.filterGrid .select {
+  flex: 1 1 175px;
+  width: auto;
+  min-width: 150px;
+  min-height: 42px;
+  padding: 10px 14px;
+}
+
+@media (max-width: 640px) {
+  .filterGrid {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filterGrid .input,
+  .filterGrid .select {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* Candidates Card & Step 1 Anchor Grid */
+.candidatesCard {
+  padding: 24px;
+}
+
+.candidatesHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.candidatesHeader h3 {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin-bottom: 4px;
+}
+
+.candidateGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+  width: 100%;
+}
+
+.candidateCard {
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.candidateCard:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.candidateTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.candidateArt {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.candidateInfo {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.candidateBadges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.rankedRight .candidateBadges {
+  margin-top: 0;
+}
+
+.candidateActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Ranked Partners & Cohesion Score Badge */
+.cohesionSubtext {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.cohesionScoreBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.cohesionScoreBadge.tier-perfect {
+  background: rgba(30, 215, 96, 0.16);
+  border: 1px solid rgba(30, 215, 96, 0.42);
+  color: #4ade80;
+}
+
+.cohesionScoreBadge.tier-great {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #7dd3fc;
+}
+
+.cohesionScoreBadge.tier-good {
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.42);
+  color: #d8b4fe;
+}
+
+.cohesionScoreBadge.tier-moderate {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fbbf24;
+}
+
+.cohesionScoreBadge.tier-clash {
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  color: #fda4af;
+}
+
+.rankedRight .cohesionScoreBadge {
+  min-width: 82px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.scoreNumber {
+  font-size: 15px;
+  font-weight: 850;
+}
+
+.scoreTier {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+}
+
+@media (max-width: 860px) {
+  .mashupWrap .rankedRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mashupWrap .rankedRight {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
+
+.loadMoreRow {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
 }
 
 .mashupAnchorInputRow {
@@ -2437,7 +2916,7 @@
 
 .mashupDeckGrid {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 16px;
   align-items: center;
 }
@@ -2453,6 +2932,7 @@
   border-radius: 16px;
   background: rgba(0, 0, 0, 0.34);
   border: 1px solid rgba(255, 255, 255, 0.1);
+  min-width: 0;
 }
 
 .mashupDeckCard.deckA {
@@ -2493,6 +2973,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
 }
 
 .mashupDeckArt {
@@ -2594,7 +3075,7 @@
 
 .mashupVisualGrid {
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 340px minmax(0, 1fr);
   gap: 18px;
   margin-top: 20px;
 }
@@ -2614,6 +3095,7 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
 .camelotWheelSvg {
@@ -2679,6 +3161,7 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 16px;
+  min-width: 0;
 }
 
 .scoreMeterList {

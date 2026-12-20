@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { clearCachedCrates, setCachedTrackFeatures } from './crateCache'
 import { fetchAndAnalyzeCrate, fetchAndAnalyzeSingleTrack } from './spotifyApi'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -12,9 +13,10 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('spotifyApi null-safety guards', () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    await clearCachedCrates()
   })
 
   it('skips local/null-artists tracks on /me/tracks without crashing progress sampling', async () => {
@@ -194,5 +196,66 @@ describe('spotifyApi null-safety guards', () => {
     expect(track.artistNames).toBe('Unknown Artist')
     expect(track.bpm).toBeGreaterThan(0)
     expect(track.camelot).toMatch(/^\d+[AB]$/)
+  })
+
+  it('reuses cached track audio features and skips /audio-features and ReccoBeats calls', async () => {
+    await setCachedTrackFeatures([
+      {
+        trackId: 'cached_trk_1',
+        feat: {
+          id: 'cached_trk_1',
+          tempo: 126,
+          key: 0,
+          mode: 1,
+          energy: 0.85,
+          danceability: 0.8,
+          valence: 0.6,
+        },
+        source: 'reccobeats',
+      },
+    ])
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/v1/me')) {
+        return jsonResponse({ id: 'user1', display_name: 'DJ Test' })
+      }
+      if (url.includes('/v1/me/tracks')) {
+        return jsonResponse({
+          items: [
+            {
+              added_at: '2026-01-03T00:00:00Z',
+              track: {
+                id: 'cached_trk_1',
+                name: 'Cached Track',
+                is_local: false,
+                artists: [{ id: 'art1', name: 'Cached Artist' }],
+                album: { id: 'alb1', name: 'LP', images: [] },
+                duration_ms: 210000,
+              },
+            },
+          ],
+          total: 1,
+          limit: 50,
+          offset: 0,
+          next: null,
+        })
+      }
+      throw new Error(`Unexpected network call for cached track: ${url}`)
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    const crate = await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'liked',
+      onProgress: () => {},
+    })
+
+    expect(crate.tracks).toHaveLength(1)
+    expect(crate.tracks[0].bpm).toBe(126)
+    expect(crate.tracks[0].featureSource).toBe('reccobeats')
+    expect(crate.featureSummary.reccobeats).toBe(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

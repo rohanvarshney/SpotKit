@@ -22,11 +22,10 @@
 }
 
 .headerRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
 }
 
 .headerBrandGroup {
@@ -34,6 +33,24 @@
   align-items: center;
   gap: 18px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.headerRow > .brandBreakLogos {
+  justify-self: center;
+}
+
+.headerActions {
+  justify-self: end;
+}
+
+@media (max-width: 900px) {
+  .headerRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
 }
 
 .brandBreakLogos {

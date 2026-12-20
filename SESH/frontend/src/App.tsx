@@ -200,21 +200,21 @@ function App() {
                 Spotify Extended Streaming History archive visualizer
               </div>
             </div>
-            <div className="brandBreakLogos" aria-label="Rohan Varshney Signature Mark">
-              <img
-                src={brandLogoUrl}
-                alt="RovA Logo"
-                className="brandLogoImg"
-              />
-              <span className="brandBreakDot">•</span>
-              <img
-                src={freehandSignatureUrl}
-                alt="RovA Hand Signature"
-                className="brandSignatureImg"
-              />
-            </div>
           </div>
-          <div className="row">
+          <div className="brandBreakLogos" aria-label="Rohan Varshney Signature Mark">
+            <img
+              src={brandLogoUrl}
+              alt="RovA Logo"
+              className="brandLogoImg"
+            />
+            <span className="brandBreakDot">•</span>
+            <img
+              src={freehandSignatureUrl}
+              alt="RovA Hand Signature"
+              className="brandSignatureImg"
+            />
+          </div>
+          <div className="row headerActions">
             {!isDemo && (
               <button
                 type="button"

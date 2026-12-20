@@ -11,6 +11,7 @@ import {
   parsePlaylistId,
   rankRemainingTracksByCohesion,
 } from '../lib/camelotEngine'
+import { formatCrateSyncAge } from '../lib/crateCache'
 import {
   DEMO_LIKED_TRACK_COUNT,
   DEMO_PLAYLIST_PRESETS,
@@ -41,6 +42,7 @@ interface SetBuilderViewProps {
     replayAnimation: boolean,
   ) => void
   onConnectRealSpotify?: () => void
+  onRefreshCrate?: () => void
   onBackToLogin: () => void
   onUpdateTrackMeta: (
     trackId: string,
@@ -102,6 +104,7 @@ export function SetBuilderView({
   onReplayAnalysis,
   onSwitchDemoSource,
   onConnectRealSpotify,
+  onRefreshCrate,
   onBackToLogin,
   onUpdateTrackMeta,
 }: SetBuilderViewProps) {
@@ -250,7 +253,12 @@ export function SetBuilderView({
                   className="metaPill subtleWarnPill"
                   title="Audio metadata wasn't directly available from Spotify for some tracks, so MakeASet used a public music database and smart estimates. You can manually fine-tune any track's BPM or song key with the Edit button."
                 >
-                  ℹ {crate.featureSummary.estimated} estimated (editable)
+                  ℹ {crate.featureSummary.estimated.toLocaleString()} estimated (editable)
+                </span>
+              )}
+              {!crate.isDemo && crate.analyzedAt && (
+                <span className="metaPill">
+                  {formatCrateSyncAge(crate.analyzedAt)}
                 </span>
               )}
             </div>
@@ -292,6 +300,16 @@ export function SetBuilderView({
                 title="Replay the 5-stage track-by-track analysis animation"
               >
                 ↻ Replay Analysis
+              </button>
+            )}
+            {!crate.isDemo && onRefreshCrate && (
+              <button
+                type="button"
+                className="button small"
+                onClick={onRefreshCrate}
+                title="Force a fresh scan of your tracks and audio features from Spotify"
+              >
+                ↻ Refresh Crate
               </button>
             )}
             <button

@@ -22,6 +22,11 @@ import {
   parseTrackId,
   pitchAndModeToCamelot,
 } from './camelotEngine'
+import {
+  type CachedTrackFeatureEntry,
+  getCachedTrackFeatures,
+  setCachedTrackFeatures,
+} from './crateCache'
 
 const API_BASE = 'https://api.spotify.com/v1'
 const RECCOBEATS_BASE = 'https://api.reccobeats.com/v1/audio-features'
@@ -369,9 +374,16 @@ export async function fetchAndAnalyzeCrate(options: {
   accessToken: string
   sourceMode: SourceMode
   playlistUrl?: string
+  skipFeatureCache?: boolean
   onProgress: (progress: AnalysisProgress) => void
 }): Promise<AnalyzedCrate> {
-  const { accessToken, sourceMode, playlistUrl, onProgress } = options
+  const {
+    accessToken,
+    sourceMode,
+    playlistUrl,
+    skipFeatureCache = false,
+    onProgress,
+  } = options
   const recentLogs: string[] = []
   const pushLog = (entry: string) => {
     recentLogs.unshift(entry)
@@ -495,21 +507,43 @@ export async function fetchAndAnalyzeCrate(options: {
     string,
     { feat: SpotifyAudioFeatures; source: AudioFeatureSource }
   >()
+  const newlyFetchedFeatures: CachedTrackFeatureEntry[] = []
   let spotifyMatchedCount = 0
   let reccoMatchedCount = 0
+  let manualMatchedCount = 0
   let estimatedCount = 0
 
-  // Stage 2: Try Spotify /v1/audio-features in batches of 100
+  if (!skipFeatureCache) {
+    const cachedFeatures = await getCachedTrackFeatures(
+      allSeeds.map((s) => s.track.id),
+    )
+    let cachedHitCount = 0
+    for (const [trackId, entry] of Object.entries(cachedFeatures)) {
+      featureMap.set(trackId, entry)
+      cachedHitCount += 1
+      if (entry.source === 'spotify') spotifyMatchedCount += 1
+      else if (entry.source === 'reccobeats') reccoMatchedCount += 1
+      else if (entry.source === 'manual') manualMatchedCount += 1
+    }
+    if (cachedHitCount > 0) {
+      pushLog(
+        `Loaded ${cachedHitCount.toLocaleString()} cached track audio signatures`,
+      )
+    }
+  }
+
+  // Stage 2: Try Spotify /v1/audio-features in batches of 100 for uncached tracks
+  const seedsNeedingSpotify = allSeeds.filter((s) => !featureMap.has(s.track.id))
   let spotifyAudioFeaturesBlocked = false
-  for (let i = 0; i < allSeeds.length; i += 100) {
+  for (let i = 0; i < seedsNeedingSpotify.length; i += 100) {
     if (spotifyAudioFeaturesBlocked) break
-    const batch = allSeeds.slice(i, i + 100)
+    const batch = seedsNeedingSpotify.slice(i, i + 100)
     const ids = batch.map((s) => s.track.id).join(',')
 
     onProgress({
       stage: 'audio_features',
       stageLabel: 'Track-by-Track Spotify Audio Analysis',
-      detail: `Inspecting BPM, pitch class & energy for tracks ${i + 1}–${Math.min(totalTracks, i + batch.length)} of ${totalTracks}…`,
+      detail: `Inspecting BPM, pitch class & energy for tracks ${i + 1}–${Math.min(seedsNeedingSpotify.length, i + batch.length)} of ${seedsNeedingSpotify.length}…`,
       tracksFetched: totalTracks,
       tracksTotal: totalTracks,
       tracksAnalyzed: featureMap.size,
@@ -517,7 +551,9 @@ export async function fetchAndAnalyzeCrate(options: {
       reccoMatchedCount,
       estimatedCount,
       recentLogs: [...recentLogs],
-      percent: Math.round(42 + ((i + batch.length) / totalTracks) * 18),
+      percent: Math.round(
+        42 + ((i + batch.length) / Math.max(1, seedsNeedingSpotify.length)) * 18,
+      ),
     })
 
     try {
@@ -527,6 +563,11 @@ export async function fetchAndAnalyzeCrate(options: {
       for (const item of res.audio_features || []) {
         if (item && item.id && typeof item.tempo === 'number' && item.tempo > 0) {
           featureMap.set(item.id, { feat: item, source: 'spotify' })
+          newlyFetchedFeatures.push({
+            trackId: item.id,
+            feat: item,
+            source: 'spotify',
+          })
           spotifyMatchedCount += 1
         }
       }
@@ -556,6 +597,11 @@ export async function fetchAndAnalyzeCrate(options: {
 
       for (const [trackId, feat] of reccoMap.entries()) {
         featureMap.set(trackId, { feat, source: 'reccobeats' })
+        newlyFetchedFeatures.push({
+          trackId,
+          feat,
+          source: 'reccobeats',
+        })
         reccoMatchedCount += 1
       }
 
@@ -694,6 +740,10 @@ export async function fetchAndAnalyzeCrate(options: {
     percent: 100,
   })
 
+  if (newlyFetchedFeatures.length > 0) {
+    void setCachedTrackFeatures(newlyFetchedFeatures)
+  }
+
   return {
     user,
     sourceMode,
@@ -708,7 +758,7 @@ export async function fetchAndAnalyzeCrate(options: {
       reccobeats: reccoMatchedCount,
       estimated: estimatedCount,
       curated: 0,
-      manual: 0,
+      manual: manualMatchedCount,
     },
   }
 }
@@ -732,20 +782,27 @@ export async function fetchAndAnalyzeSingleTrack(
     throw new Error('Could not load metadata for that Spotify track.')
   }
 
-  let matchedFeature: SpotifyAudioFeatures | null = null
-  let featureSource: AudioFeatureSource = 'estimated'
+  const cachedMap = await getCachedTrackFeatures([trackId])
+  const cachedEntry = cachedMap[trackId]
 
-  try {
-    const resp = await spotifyFetch<{
-      audio_features: Array<SpotifyAudioFeatures | null>
-    }>(`/audio-features?ids=${trackId}`, accessToken)
-    const found = resp.audio_features?.find((f) => f && f.id === track.id)
-    if (found && found.tempo > 0 && found.key >= 0) {
-      matchedFeature = found
-      featureSource = 'spotify'
+  let matchedFeature: SpotifyAudioFeatures | null = cachedEntry?.feat ?? null
+  let featureSource: AudioFeatureSource = cachedEntry?.source ?? 'estimated'
+  let fetchedFreshFeature = false
+
+  if (!matchedFeature) {
+    try {
+      const resp = await spotifyFetch<{
+        audio_features: Array<SpotifyAudioFeatures | null>
+      }>(`/audio-features?ids=${trackId}`, accessToken)
+      const found = resp.audio_features?.find((f) => f && f.id === track.id)
+      if (found && found.tempo > 0 && found.key >= 0) {
+        matchedFeature = found
+        featureSource = 'spotify'
+        fetchedFreshFeature = true
+      }
+    } catch {
+      // Spotify /audio-features may be restricted in Dev Mode; fall back below
     }
-  } catch {
-    // Spotify /audio-features may be restricted in Dev Mode; fall back below
   }
 
   if (!matchedFeature) {
@@ -754,7 +811,14 @@ export async function fetchAndAnalyzeSingleTrack(
     if (recco && recco.tempo > 0 && recco.key >= 0) {
       matchedFeature = recco
       featureSource = 'reccobeats'
+      fetchedFreshFeature = true
     }
+  }
+
+  if (fetchedFreshFeature && matchedFeature) {
+    void setCachedTrackFeatures([
+      { trackId: track.id, feat: matchedFeature, source: featureSource },
+    ])
   }
 
   const estimated = estimateTrackAudioFeatures(track)

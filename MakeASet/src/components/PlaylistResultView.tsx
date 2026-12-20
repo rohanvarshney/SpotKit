@@ -9,6 +9,7 @@ import {
   formatDuration,
   parsePlaylistId,
 } from '../lib/camelotEngine'
+import { formatCrateSyncAge } from '../lib/crateCache'
 import { findBestInsertionPosition } from '../lib/djSequencer'
 import {
   DEMO_LIKED_TRACK_COUNT,
@@ -55,6 +56,7 @@ interface PlaylistResultViewProps {
   }) => Promise<CreatedPlaylistResult>
   onAuthorizeWriteScope: () => void
   onConnectRealSpotify?: () => void
+  onRefreshCrate?: () => void
   onChangeSources: () => void
   onBackToLogin: () => void
 }
@@ -102,6 +104,7 @@ export function PlaylistResultView({
   onCreatePlaylist,
   onAuthorizeWriteScope,
   onConnectRealSpotify,
+  onRefreshCrate,
   onChangeSources,
   onBackToLogin,
 }: PlaylistResultViewProps) {
@@ -295,7 +298,12 @@ export function PlaylistResultView({
                   className="metaPill subtleWarnPill"
                   title="Audio metadata wasn't directly available from Spotify for some tracks, so MakeASet used a public music database and smart estimates. You can edit any track's BPM or song key below."
                 >
-                  ℹ {crate.featureSummary.estimated} estimated (editable)
+                  ℹ {crate.featureSummary.estimated.toLocaleString()} estimated (editable)
+                </span>
+              )}
+              {!crate.isDemo && crate.analyzedAt && (
+                <span className="metaPill">
+                  {formatCrateSyncAge(crate.analyzedAt)}
                 </span>
               )}
             </div>
@@ -344,6 +352,16 @@ export function PlaylistResultView({
                 onClick={onConnectRealSpotify}
               >
                 Connect Real Spotify
+              </button>
+            )}
+            {!crate.isDemo && onRefreshCrate && (
+              <button
+                type="button"
+                className="button small"
+                onClick={onRefreshCrate}
+                title="Force a fresh scan of your tracks and audio features from Spotify"
+              >
+                ↻ Refresh Crate
               </button>
             )}
             <button

@@ -25,6 +25,14 @@ import {
   sequencePlaylist,
 } from './lib/djSequencer'
 import {
+  clearCachedCrates,
+  getActiveCachedCrate,
+  getCachedAnalyzedCrate,
+  setCachedAnalyzedCrate,
+  setCachedTrackFeatures,
+  updateActiveCacheMeta,
+} from './lib/crateCache'
+import {
   InsufficientScopeError,
   createSpotifyPlaylistFromSet,
   fetchAndAnalyzeCrate,
@@ -47,6 +55,7 @@ import type {
   BuildMode,
   CamelotCode,
   CreatedPlaylistResult,
+  FeatureSourceSummary,
   NarrationLogEntry,
   SequenceStageId,
   SequencerResult,
@@ -97,6 +106,13 @@ function getInitialBuildMode(): BuildMode {
   if (mode === 'manual') return 'manual'
   if (mode === 'song') return 'song'
   return 'auto'
+}
+
+function getExplicitUrlBuildMode(): BuildMode | null {
+  if (typeof window === 'undefined') return null
+  const mode = new URLSearchParams(window.location.search).get('mode')
+  if (mode === 'manual' || mode === 'song' || mode === 'auto') return mode
+  return null
 }
 
 function isSpotifyAuthOrAllowlistError(message: string): boolean {
@@ -155,14 +171,67 @@ export function App() {
     }
   }
 
+  const restoreCrateToWorkspace = (
+    analyzedCrate: AnalyzedCrate,
+    chosenBuildMode: BuildMode,
+    chosenPlaylistUrl: string,
+    chosenMaxTracks: number | null,
+  ) => {
+    setCrate(analyzedCrate)
+    setIsDemo(false)
+    setSourceMode(analyzedCrate.sourceMode)
+    setPlaylistUrl(chosenPlaylistUrl)
+    setBuildMode(chosenBuildMode)
+    setMaxTracks(chosenMaxTracks)
+    setPreferredOpenerId(null)
+    setSetTracks([])
+    setMashupTrackA(null)
+    setMashupTrackB(null)
+    setNeedsWriteReauth(!hasPlaylistWriteScope())
+
+    if (chosenBuildMode === 'auto') {
+      const seqResult = sequencePlaylist(analyzedCrate.tracks, {
+        maxTracks: chosenMaxTracks,
+      })
+      setSequencerResult(seqResult)
+      setScreen('result')
+      return
+    }
+
+    setSequencerResult(null)
+    setScreen(chosenBuildMode === 'song' ? 'mashup' : 'builder')
+  }
+
   useEffect(() => {
     let cancelled = false
 
     async function initAuth() {
-      if (hasDemoQueryParam()) {
+      const url = new URL(window.location.href)
+      const hasOAuthParams =
+        url.searchParams.has('code') || url.searchParams.has('error')
+
+      if (!hasOAuthParams && hasDemoQueryParam()) {
         setIsDemo(true)
         setScreen('source_dialog')
         return
+      }
+
+      if (!hasOAuthParams) {
+        const cached = await getActiveCachedCrate().catch(() => null)
+        if (cached && !cancelled) {
+          const explicitMode = getExplicitUrlBuildMode()
+          const effectiveMode = explicitMode ?? cached.buildMode
+          if (explicitMode && explicitMode !== cached.buildMode) {
+            void updateActiveCacheMeta({ buildMode: explicitMode })
+          }
+          restoreCrateToWorkspace(
+            cached.crate,
+            effectiveMode,
+            cached.playlistUrl,
+            cached.maxTracks,
+          )
+          return
+        }
       }
       try {
         const token = await handleOAuthCallbackIfPresent()
@@ -252,6 +321,9 @@ export function App() {
   const handleLoginClick = async (forceDialog = false) => {
     try {
       setError(null)
+      if (forceDialog === true) {
+        await clearCachedCrates()
+      }
       await startSpotifyLogin({ forceDialog: forceDialog === true })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -619,6 +691,7 @@ export function App() {
     chosenMaxTracks: number | null,
     chosenAnchorTrackUrl: string,
     skipAnimation = false,
+    forceRefresh = false,
   ) => {
     clearActiveTimer()
     setError(null)
@@ -689,6 +762,41 @@ export function App() {
 
     setNeedsWriteReauth(!hasPlaylistWriteScope())
 
+    if (!forceRefresh) {
+      const cachedCrate = await getCachedAnalyzedCrate(
+        chosenMode,
+        chosenUrl,
+      ).catch(() => null)
+      if (cachedCrate && runIdRef.current === runId) {
+        let resolvedAnchor: AnalyzedTrack | null = null
+        if (chosenBuildMode === 'song' && chosenAnchorTrackUrl.trim()) {
+          const parsedTrackId = parseTrackId(chosenAnchorTrackUrl)
+          const existing = parsedTrackId
+            ? cachedCrate.tracks.find((t) => t.id === parsedTrackId)
+            : undefined
+          resolvedAnchor =
+            existing ??
+            (await fetchAndAnalyzeSingleTrack(token, chosenAnchorTrackUrl))
+          if (runIdRef.current !== runId) return
+        }
+        void setCachedAnalyzedCrate(cachedCrate, {
+          buildMode: chosenBuildMode,
+          playlistUrl: chosenUrl,
+          maxTracks: chosenMaxTracks,
+        })
+        restoreCrateToWorkspace(
+          cachedCrate,
+          chosenBuildMode,
+          chosenUrl,
+          chosenMaxTracks,
+        )
+        if (resolvedAnchor) {
+          setMashupTrackA(resolvedAnchor)
+        }
+        return
+      }
+    }
+
     if (chosenBuildMode === 'manual' || chosenBuildMode === 'song') {
       setAnalysisProgress(INITIAL_ANALYSIS_PROGRESS)
       setScreen('analyzing')
@@ -698,6 +806,7 @@ export function App() {
           accessToken: token,
           sourceMode: chosenMode,
           playlistUrl: chosenUrl,
+          skipFeatureCache: forceRefresh,
           onProgress: (p) => {
             if (runIdRef.current === runId) {
               setAnalysisProgress(p)
@@ -706,6 +815,10 @@ export function App() {
         })
 
         if (runIdRef.current !== runId) return
+        const prevActive = await getActiveCachedCrate().catch(() => null)
+        if (prevActive && prevActive.crate.user.id !== analyzedCrate.user.id) {
+          await clearCachedCrates()
+        }
         if (chosenBuildMode === 'song' && chosenAnchorTrackUrl.trim()) {
           const parsedTrackId = parseTrackId(chosenAnchorTrackUrl)
           const existing = parsedTrackId
@@ -717,6 +830,11 @@ export function App() {
           if (runIdRef.current !== runId) return
           setMashupTrackA(anchorTrack)
         }
+        void setCachedAnalyzedCrate(analyzedCrate, {
+          buildMode: chosenBuildMode,
+          playlistUrl: chosenUrl,
+          maxTracks: chosenMaxTracks,
+        })
         setCrate(analyzedCrate)
         setScreen(chosenBuildMode === 'song' ? 'mashup' : 'builder')
       } catch (err) {
@@ -742,6 +860,7 @@ export function App() {
         accessToken: token,
         sourceMode: chosenMode,
         playlistUrl: chosenUrl,
+        skipFeatureCache: forceRefresh,
         onProgress: (p) => {
           if (runIdRef.current !== runId) return
           const mappedStage: SequenceStageId =
@@ -777,6 +896,16 @@ export function App() {
       })
 
       if (runIdRef.current !== runId) return
+
+      const prevActive = await getActiveCachedCrate().catch(() => null)
+      if (prevActive && prevActive.crate.user.id !== analyzedCrate.user.id) {
+        await clearCachedCrates()
+      }
+      void setCachedAnalyzedCrate(analyzedCrate, {
+        buildMode: chosenBuildMode,
+        playlistUrl: chosenUrl,
+        maxTracks: chosenMaxTracks,
+      })
 
       const seqResult = sequencePlaylist(analyzedCrate.tracks, {
         maxTracks: chosenMaxTracks,
@@ -819,6 +948,9 @@ export function App() {
 
   const handleSwitchBuildMode = (nextMode: BuildMode) => {
     clearActiveTimer()
+    if (crate && !crate.isDemo) {
+      void updateActiveCacheMeta({ buildMode: nextMode })
+    }
     if (nextMode === 'manual') {
       setBuildMode('manual')
       if (crate) {
@@ -1013,6 +1145,9 @@ export function App() {
     if (!crate) return
     setMaxTracks(nextMaxTracks)
     setPreferredOpenerId(nextPreferredOpenerId)
+    if (!crate.isDemo) {
+      void updateActiveCacheMeta({ maxTracks: nextMaxTracks })
+    }
     const nextResult = sequencePlaylist(crate.tracks, {
       maxTracks: nextMaxTracks,
       preferredOpenerId: nextPreferredOpenerId,
@@ -1104,10 +1239,47 @@ export function App() {
 
     const nextCrateTracks = crate ? crate.tracks.map(patchTrack) : null
     if (crate && nextCrateTracks) {
-      setCrate({
+      const nextSummary: FeatureSourceSummary = {
+        spotify: 0,
+        reccobeats: 0,
+        estimated: 0,
+        curated: 0,
+        manual: 0,
+      }
+      for (const t of nextCrateTracks) {
+        nextSummary[t.featureSource] += 1
+      }
+      const nextCrate: AnalyzedCrate = {
         ...crate,
         tracks: nextCrateTracks,
-      })
+        featureSummary: nextSummary,
+      }
+      setCrate(nextCrate)
+      if (!crate.isDemo) {
+        void setCachedAnalyzedCrate(nextCrate, {
+          buildMode,
+          playlistUrl,
+          maxTracks,
+        })
+        const updatedTrack = nextCrateTracks.find((t) => t.id === trackId)
+        if (updatedTrack) {
+          void setCachedTrackFeatures([
+            {
+              trackId: updatedTrack.id,
+              feat: {
+                id: updatedTrack.id,
+                tempo: updatedTrack.bpm,
+                key: updatedTrack.pitchClass,
+                mode: updatedTrack.mode,
+                energy: updatedTrack.energy,
+                danceability: updatedTrack.danceability,
+                valence: updatedTrack.valence,
+              },
+              source: 'manual',
+            },
+          ])
+        }
+      }
     }
     setSetTracks((prev) => prev.map(patchTrack))
     setMashupTrackA((prev) => (prev ? patchTrack(prev) : prev))
@@ -1187,12 +1359,36 @@ export function App() {
     }
   }
 
+  const handleRefreshCrate = async () => {
+    if (!crate || crate.isDemo) return
+    await clearCachedCrates()
+    await handleContinueFromSourceDialog(
+      sourceMode,
+      playlistUrl,
+      buildMode,
+      maxTracks,
+      anchorTrackUrl,
+      false,
+      true,
+    )
+  }
+
   const handleExitToLogin = async () => {
     runIdRef.current += 1
     clearActiveTimer()
     if (isDemo || crate?.isDemo) {
-      // Leaving the demo should never sign a connected user out.
+      // Leaving the demo should never sign a connected user out or wipe cached crate data.
       clearDemoQueryParam()
+      const cached = await getActiveCachedCrate().catch(() => null)
+      if (cached) {
+        restoreCrateToWorkspace(
+          cached.crate,
+          cached.buildMode,
+          cached.playlistUrl,
+          cached.maxTracks,
+        )
+        return
+      }
       setCrate(null)
       setSetTracks([])
       setMashupTrackA(null)
@@ -1209,6 +1405,7 @@ export function App() {
       return
     }
     clearSpotifySession()
+    void clearCachedCrates()
     setCrate(null)
     setSetTracks([])
     setMashupTrackA(null)
@@ -1239,30 +1436,30 @@ export function App() {
                 Automatic &amp; manual harmonic + BPM DJ set builder
               </div>
             </div>
-            <div
-              className="brandBreakLogos"
-              aria-label="Rohan Varshney Signature Mark"
-            >
-              <img
-                src={brandLogoUrl}
-                alt="RovA Logo"
-                className="brandLogoImg"
-              />
-              <span className="brandBreakDot">•</span>
-              <img
-                src={freehandSignatureUrl}
-                alt="RovA Hand Signature"
-                className="brandSignatureImg"
-              />
-            </div>
           </div>
-          <div className="row">
+          <div
+            className="brandBreakLogos"
+            aria-label="Rohan Varshney Signature Mark"
+          >
+            <img
+              src={brandLogoUrl}
+              alt="RovA Logo"
+              className="brandLogoImg"
+            />
+            <span className="brandBreakDot">•</span>
+            <img
+              src={freehandSignatureUrl}
+              alt="RovA Hand Signature"
+              className="brandSignatureImg"
+            />
+          </div>
+          <div className="row headerActions">
             {!isDemo && (
               <button
                 type="button"
                 className="button demoBtn small"
                 onClick={handleStartDemo}
-                title="Explore MakeASet offline with a mock crate — your Spotify session is not touched"
+                title="Explore MakeASet offline with a mock crate — your Spotify session and cache are not touched"
               >
                 ▶ Interactive Demo
               </button>
@@ -1377,6 +1574,9 @@ export function App() {
             onConnectRealSpotify={
               crate.isDemo ? () => void handleLoginClick(false) : undefined
             }
+            onRefreshCrate={
+              !crate.isDemo ? () => void handleRefreshCrate() : undefined
+            }
             onBackToLogin={() => void handleExitToLogin()}
             onUpdateTrackMeta={handleUpdateTrackMeta}
           />
@@ -1418,6 +1618,9 @@ export function App() {
             onConnectRealSpotify={
               crate.isDemo ? () => void handleLoginClick(false) : undefined
             }
+            onRefreshCrate={
+              !crate.isDemo ? () => void handleRefreshCrate() : undefined
+            }
             onChangeSources={() => setScreen('source_dialog')}
             onBackToLogin={() => void handleExitToLogin()}
           />
@@ -1445,6 +1648,9 @@ export function App() {
             }
             onConnectRealSpotify={
               crate.isDemo ? () => void handleLoginClick(false) : undefined
+            }
+            onRefreshCrate={
+              !crate.isDemo ? () => void handleRefreshCrate() : undefined
             }
             onChangeSources={() => setScreen('source_dialog')}
             onBackToLogin={() => void handleExitToLogin()}

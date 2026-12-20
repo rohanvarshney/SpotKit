@@ -11,6 +11,7 @@ import {
   parsePlaylistId,
   rankRemainingTracksByCohesion,
 } from '../lib/camelotEngine'
+import { formatCrateSyncAge } from '../lib/crateCache'
 import {
   analyzeMashupPair,
   formatMashupClipboardText,
@@ -51,9 +52,12 @@ interface MashupFinderViewProps {
     replayAnimation: boolean,
   ) => void
   onConnectRealSpotify?: () => void
+  onRefreshCrate?: () => void
   onChangeSources: () => void
   onBackToLogin: () => void
 }
+
+const INITIAL_VISIBLE_COUNT = 150
 
 type OpenerSort =
   | 'default'
@@ -109,6 +113,7 @@ export function MashupFinderView({
   onUpdateTrackMeta,
   onSwitchDemoSource,
   onConnectRealSpotify,
+  onRefreshCrate,
   onChangeSources,
   onBackToLogin,
 }: MashupFinderViewProps) {
@@ -130,6 +135,14 @@ export function MashupFinderView({
   const [exportStatus, setExportStatus] = useState<string | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const [copiedNotes, setCopiedNotes] = useState(false)
+  const [limitState, setLimitState] = useState<{ key: string; limit: number }>({
+    key: '',
+    limit: INITIAL_VISIBLE_COUNT,
+  })
+
+  const filterKey = `${trackA?.id ?? 'none'}|${searchQuery}|${camelotFilter}|${bpmFilter}|${sourceFilter}|${openerSort}`
+  const visibleLimit =
+    limitState.key === filterKey ? limitState.limit : INITIAL_VISIBLE_COUNT
 
   const analysis = useMemo(() => {
     if (!trackA || !trackB) return null
@@ -403,7 +416,12 @@ export function MashupFinderView({
                   className="metaPill subtleWarnPill"
                   title="Audio metadata wasn't directly available from Spotify for some tracks, so MakeASet used a public music database and smart estimates. You can manually fine-tune any track's BPM or song key with Edit Key/BPM."
                 >
-                  ℹ {crate.featureSummary.estimated} estimated (editable)
+                  ℹ {crate.featureSummary.estimated.toLocaleString()} estimated (editable)
+                </span>
+              )}
+              {!crate.isDemo && crate.analyzedAt && (
+                <span className="metaPill">
+                  {formatCrateSyncAge(crate.analyzedAt)}
                 </span>
               )}
             </div>
@@ -433,6 +451,16 @@ export function MashupFinderView({
                 onClick={handlePickBestDemoMashup}
               >
                 ⚡ Try Top Demo Mashup
+              </button>
+            )}
+            {!crate.isDemo && onRefreshCrate && (
+              <button
+                type="button"
+                className="button small"
+                onClick={onRefreshCrate}
+                title="Force a fresh scan of your tracks and audio features from Spotify"
+              >
+                ↻ Refresh Crate
               </button>
             )}
             <button
@@ -750,7 +778,7 @@ export function MashupFinderView({
               ) : (
                 <div className="anchorArt placeholderArt">♫</div>
               )}
-              <div>
+              <div className="anchorTrackDetails">
                 <div className="anchorEyebrow">
                   SONG A (ANCHOR) • PICK SONG B BELOW
                 </div>
@@ -792,7 +820,7 @@ export function MashupFinderView({
           </div>
 
           {compatibleKeys && (
-            <div className="camelotWheelBox">
+            <div className="camelotWheelBox mashupCompatBox">
               <span className="camelotWheelLabel">
                 Best harmonic matches for {trackA.camelot}:
               </span>
@@ -949,8 +977,8 @@ export function MashupFinderView({
           <div>
             <h3>
               {trackA
-                ? `Mashup Partners Ranked by Compatibility (${rankedPartners.length} available)`
-                : `Pick Song A from Your Crate (${sortedAnchorCandidates.length} shown)`}
+                ? `Mashup Partners Ranked by Compatibility (${rankedPartners.length.toLocaleString()} available)`
+                : `Pick Song A from Your Crate (${sortedAnchorCandidates.length.toLocaleString()} shown)`}
             </h3>
             <p className="mutedSmall">
               {trackA
@@ -961,131 +989,201 @@ export function MashupFinderView({
         </div>
 
         {!trackA ? (
-          <div className="candidateGrid">
-            {sortedAnchorCandidates.map((track) => (
-              <div key={track.id} className="candidateCard">
-                <div className="candidateTop">
-                  {track.albumArtUrl ? (
-                    <img
-                      src={track.albumArtUrl}
-                      alt=""
-                      className="candidateArt"
-                      onError={(e) =>
-                        applyFallbackImageOnError(
-                e.currentTarget,
-                track.fallbackAlbumArtUrl,
-              )
-                      }
-                    />
-                  ) : (
-                    <div className="candidateArt placeholderArt">♫</div>
-                  )}
-                  <div className="candidateInfo">
-                    <div className="trackTitle" title={track.name}>
-                      {track.name}
-                    </div>
-                    <div className="trackArtist" title={track.artistNames}>
-                      {track.artistNames}
-                    </div>
-                    <div className="candidateBadges">
-                      <span className="camelotBadge">
-                        {track.camelot} • {track.musicalKey}
-                      </span>
-                      <span className="bpmBadge">{track.bpm} BPM</span>
-                      <span className="energyBadge">
-                        E {Math.round(track.energy * 100)}%
-                      </span>
-                    </div>
-                  </div>
-                </div>
+          sortedAnchorCandidates.length === 0 ? (
+            <div className="emptyStateCard">
+              No tracks match your current filters. Clear search or key/BPM
+              filters to see your crate.
+            </div>
+          ) : (
+            <>
+              <div className="candidateGrid">
+                {sortedAnchorCandidates
+                  .slice(0, visibleLimit)
+                  .map((track) => (
+                    <div key={track.id} className="candidateCard">
+                      <div className="candidateTop">
+                        {track.albumArtUrl ? (
+                          <img
+                            src={track.albumArtUrl}
+                            alt=""
+                            className="candidateArt"
+                            loading="lazy"
+                            onError={(e) =>
+                              applyFallbackImageOnError(
+                                e.currentTarget,
+                                track.fallbackAlbumArtUrl,
+                              )
+                            }
+                          />
+                        ) : (
+                          <div className="candidateArt placeholderArt">♫</div>
+                        )}
+                        <div className="candidateInfo">
+                          <div className="trackTitle" title={track.name}>
+                            {track.name}
+                          </div>
+                          <div className="trackArtist" title={track.artistNames}>
+                            {track.artistNames}
+                          </div>
+                          <div className="candidateBadges">
+                            <span className="camelotBadge">
+                              {track.camelot} • {track.musicalKey}
+                            </span>
+                            <span className="bpmBadge">{track.bpm} BPM</span>
+                            <span className="energyBadge">
+                              E {Math.round(track.energy * 100)}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
 
-                <div className="candidateActions">
+                      <div className="candidateActions">
+                        <button
+                          type="button"
+                          className="button spotifyBtn small"
+                          onClick={() => {
+                            onSelectTrackA(track)
+                            onSelectTrackB(null)
+                          }}
+                        >
+                          Set as Song A →
+                        </button>
+                        <span className="mutedSmall">
+                          {featureSourceTag(track)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+              {sortedAnchorCandidates.length > visibleLimit && (
+                <div className="loadMoreRow">
                   <button
                     type="button"
-                    className="button spotifyBtn small"
-                    onClick={() => {
-                      onSelectTrackA(track)
-                      onSelectTrackB(null)
-                    }}
+                    className="button secondary small"
+                    onClick={() =>
+                      setLimitState({
+                        key: filterKey,
+                        limit: visibleLimit + INITIAL_VISIBLE_COUNT,
+                      })
+                    }
                   >
-                    Set as Song A →
+                    Show {Math.min(INITIAL_VISIBLE_COUNT, sortedAnchorCandidates.length - visibleLimit).toLocaleString()} More ({(sortedAnchorCandidates.length - visibleLimit).toLocaleString()} remaining)
                   </button>
-                  <span className="mutedSmall">{featureSourceTag(track)}</span>
                 </div>
-              </div>
-            ))}
+              )}
+            </>
+          )
+        ) : rankedPartners.length === 0 ? (
+          <div className="emptyStateCard">
+            No mashup partners match your current filters. Clear search or
+            key/BPM filters to see all ranked tracks.
           </div>
         ) : (
-          <div className="rankedList">
-            {rankedPartners.map(({ track, cohesion }, idx) => {
-              const isSelectedB = trackB?.id === track.id
-              return (
-                <div
-                  key={track.id}
-                  className={`rankedRow tier-${cohesion.tier} ${isSelectedB ? 'selectedPartner' : ''}`}
-                >
-                  <div className="rankedLeft">
-                    <div className="rankIndex">#{idx + 1}</div>
-                    {track.albumArtUrl ? (
-                      <img
-                        src={track.albumArtUrl}
-                        alt=""
-                        className="trackThumbSmall"
-                        onError={(e) =>
-                          applyFallbackImageOnError(
-                            e.currentTarget,
-                            track.fallbackAlbumArtUrl,
-                          )
-                        }
-                      />
-                    ) : (
-                      <div className="trackThumbSmall placeholderArt">♫</div>
-                    )}
-                    <div className="rankedTrackInfo">
-                      <div className="trackTitle">{track.name}</div>
-                      <div className="trackArtist">
-                        {track.artistNames} • {track.albumName} •{' '}
-                        {formatDuration(track.durationMs)}
-                      </div>
-                      <div className="cohesionSubtext">
-                        <span>{cohesion.harmonicLabel}</span>
-                        <span>•</span>
-                        <span>{cohesion.bpmLabel}</span>
-                        <span>•</span>
-                        <span>{featureSourceTag(track)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rankedRight">
-                    <div className="candidateBadges">
-                      <span className="camelotBadge">
-                        {track.camelot} • {track.musicalKey}
-                      </span>
-                      <span className="bpmBadge">{track.bpm} BPM</span>
-                    </div>
-
-                    <div className={`cohesionScoreBadge tier-${cohesion.tier}`}>
-                      <span className="scoreNumber">
-                        {cohesion.totalScore}%
-                      </span>
-                      <span className="scoreTier">
-                        {tierLabel(cohesion.tier)}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      className={`button small ${isSelectedB ? 'secondary' : 'spotifyBtn'}`}
+          <>
+            <div className="rankedList">
+              {rankedPartners
+                .slice(0, visibleLimit)
+                .map(({ track, cohesion }, idx) => {
+                  const isSelectedB = trackB?.id === track.id
+                  return (
+                    <div
+                      key={track.id}
+                      className={`rankedRow tier-${cohesion.tier} ${isSelectedB ? 'selectedPartner' : ''}`}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => onSelectTrackB(track)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          onSelectTrackB(track)
+                        }
+                      }}
                     >
-                      {isSelectedB ? '✓ Selected' : 'View Mashup →'}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+                      <div className="rankedLeft">
+                        <div className="rankIndex">#{idx + 1}</div>
+                        {track.albumArtUrl ? (
+                          <img
+                            src={track.albumArtUrl}
+                            alt=""
+                            className="trackThumbSmall"
+                            loading="lazy"
+                            onError={(e) =>
+                              applyFallbackImageOnError(
+                                e.currentTarget,
+                                track.fallbackAlbumArtUrl,
+                              )
+                            }
+                          />
+                        ) : (
+                          <div className="trackThumbSmall placeholderArt">♫</div>
+                        )}
+                        <div className="rankedTrackInfo">
+                          <div className="trackTitle">{track.name}</div>
+                          <div className="trackArtist">
+                            {track.artistNames} • {track.albumName} •{' '}
+                            {formatDuration(track.durationMs)}
+                          </div>
+                          <div className="cohesionSubtext">
+                            <span>{cohesion.harmonicLabel}</span>
+                            <span>•</span>
+                            <span>{cohesion.bpmLabel}</span>
+                            <span>•</span>
+                            <span>{featureSourceTag(track)}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rankedRight">
+                        <div className="candidateBadges">
+                          <span className="camelotBadge">
+                            {track.camelot} • {track.musicalKey}
+                          </span>
+                          <span className="bpmBadge">{track.bpm} BPM</span>
+                        </div>
+
+                        <div
+                          className={`cohesionScoreBadge tier-${cohesion.tier}`}
+                        >
+                          <span className="scoreNumber">
+                            {cohesion.totalScore}%
+                          </span>
+                          <span className="scoreTier">
+                            {tierLabel(cohesion.tier)}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          className={`button small ${isSelectedB ? 'secondary' : 'spotifyBtn'}`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onSelectTrackB(track)
+                          }}
+                        >
+                          {isSelectedB ? '✓ Selected' : 'View Mashup →'}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+            </div>
+            {rankedPartners.length > visibleLimit && (
+              <div className="loadMoreRow">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() =>
+                    setLimitState({
+                      key: filterKey,
+                      limit: visibleLimit + INITIAL_VISIBLE_COUNT,
+                    })
+                  }
+                >
+                  Show {Math.min(INITIAL_VISIBLE_COUNT, rankedPartners.length - visibleLimit).toLocaleString()} More ({(rankedPartners.length - visibleLimit).toLocaleString()} remaining)
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

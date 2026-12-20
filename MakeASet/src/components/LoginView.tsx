@@ -8,6 +8,7 @@ import {
   getEffectiveSpotifyConfig,
   setSpotifyConfigOverride,
 } from '../config/spotify'
+import { clearCachedCrates } from '../lib/crateCache'
 import { clearSpotifySession } from '../lib/spotifyAuth'
 
 interface LoginViewProps {
@@ -54,6 +55,7 @@ export function LoginView({
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault()
     clearSpotifySession()
+    void clearCachedCrates()
     setSpotifyConfigOverride(clientIdInput, redirectInput)
     setEffective(getEffectiveSpotifyConfig())
     setSavedBanner(
@@ -66,6 +68,7 @@ export function LoginView({
 
   const handleResetToDefault = () => {
     clearSpotifySession()
+    void clearCachedCrates()
     clearSpotifyConfigOverride()
     setClientIdInput('')
     setRedirectInput('')
@@ -97,19 +100,15 @@ export function LoginView({
           <span>automatically or one harmonic choice at a time.</span>
         </h1>
         <p className="heroLead">
-          Load your <em>Liked Songs</em> or paste any public Spotify playlist,
-          scan every track by <strong>song key &amp; BPM</strong>, and toggle
-          between <strong>Automatic</strong> full-crate sequencing,{' '}
-          <strong>Manual</strong> track-by-track building, and{' '}
-          <strong>Song</strong> Mashup Finder with downloadable PNG visuals.
+          Scan your <em>Liked Songs</em> or any public Spotify playlist by{' '}
+          <strong>song key &amp; BPM</strong>. Build sets automatically,
+          track-by-track, or match mashups with downloadable PNG cards.
         </p>
 
         <div className="featurePills">
-          <span className="pill">⚡ Automatic / Manual / Song Toggle</span>
-          <span className="pill">🎵 Mashup Finder + PNG Export</span>
-          <span className="pill">💚 Liked Songs + Public Playlist URL</span>
-          <span className="pill">🎡 Camelot Key + BPM Cohesion</span>
-          <span className="pill">🚀 Export Straight to Spotify</span>
+          <span className="pill">⚡ Automatic &amp; Manual Sequencing</span>
+          <span className="pill">🎵 Song Mashup Finder + PNG</span>
+          <span className="pill">🚀 Direct Spotify Export</span>
         </div>
 
         {error &&
