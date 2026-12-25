@@ -9,6 +9,7 @@ import {
   parsePlaylistId,
 } from './camelotEngine'
 import {
+  computeFastCohesionScore,
   evaluateTrackSequence,
   findBestInsertionPosition,
   sequencePlaylist,
@@ -247,5 +248,95 @@ describe('djSequencer', () => {
       const result = sequencePlaylist(crate.tracks, { maxTracks: null })
       expect(result.avgCohesion).toBeGreaterThanOrEqual(result.baselineCohesion)
     }
+  })
+
+  it('matches computeCohesionScore.totalScore exactly via computeFastCohesionScore', () => {
+    const bpms = [70, 86, 98, 120, 121.4, 123, 140, 174]
+    const energies = [0.2, 0.45, 0.72, 0.95]
+
+    for (const camA of ALL_CAMELOT_CODES) {
+      const trackA = makeTrack(`a_${camA}`, camA, 120, 0.72)
+      for (const camB of ALL_CAMELOT_CODES) {
+        for (const bpmB of bpms) {
+          for (const energyB of energies) {
+            const trackB = makeTrack(
+              `b_${camB}_${bpmB}_${energyB}`,
+              camB,
+              bpmB,
+              energyB,
+            )
+            expect(computeFastCohesionScore(trackA, trackB)).toBe(
+              computeCohesionScore(trackA, trackB).totalScore,
+            )
+          }
+        }
+      }
+    }
+
+    // Also test half/double-time with trackA at 70 and 172 BPM
+    const slowA = makeTrack('slow', '8A', 70, 0.5)
+    const fastB = makeTrack('fast', '8A', 140, 0.52)
+    expect(computeFastCohesionScore(slowA, fastB)).toBe(
+      computeCohesionScore(slowA, fastB).totalScore,
+    )
+    expect(computeFastCohesionScore(fastB, slowA)).toBe(
+      computeCohesionScore(fastB, slowA).totalScore,
+    )
+  })
+
+  it('sequences 6,000 tracks cleanly and quickly without freezing', () => {
+    const count = 6000
+    const largeCrate: AnalyzedTrack[] = Array.from({ length: count }, (_, i) => {
+      const cam = ALL_CAMELOT_CODES[(i * 7 + (i % 5)) % ALL_CAMELOT_CODES.length]
+      const bpm = 86 + ((i * 13) % 72)
+      const energy = Number((0.35 + ((i * 17) % 55) / 100).toFixed(2))
+      return makeTrack(`large_${i}`, cam, bpm, energy)
+    })
+
+    const t0 = performance.now()
+    const fullResult = sequencePlaylist(largeCrate, { maxTracks: null })
+    const fullElapsedMs = performance.now() - t0
+
+    expect(fullElapsedMs).toBeLessThan(1500)
+    expect(fullResult.orderedTracks.length).toBe(count)
+    expect(fullResult.unselectedTracks.length).toBe(0)
+    expect(fullResult.transitions.length).toBe(count - 1)
+    expect(new Set(fullResult.orderedTracks.map((t) => t.id)).size).toBe(count)
+    expect(fullResult.avgCohesion).toBeGreaterThanOrEqual(
+      fullResult.baselineCohesion,
+    )
+    expect(fullResult.avgCohesion).toBeGreaterThanOrEqual(80)
+    expect(fullResult.branchesExplored).toBeGreaterThan(0)
+
+    const phases = new Set(fullResult.narrationLogs.map((l) => l.phase))
+    expect(phases.has('scan')).toBe(true)
+    expect(phases.has('cluster')).toBe(true)
+    expect(phases.has('recursive')).toBe(true)
+    expect(phases.has('iterate')).toBe(true)
+    expect(phases.has('complete')).toBe(true)
+
+    // Subset mode on 6,000 tracks
+    const t1 = performance.now()
+    const subsetResult = sequencePlaylist(largeCrate, { maxTracks: 50 })
+    const subsetElapsedMs = performance.now() - t1
+
+    expect(subsetElapsedMs).toBeLessThan(1500)
+    expect(subsetResult.orderedTracks.length).toBe(50)
+    expect(subsetResult.unselectedTracks.length).toBe(count - 50)
+    expect(new Set(subsetResult.orderedTracks.map((t) => t.id)).size).toBe(50)
+    expect(subsetResult.avgCohesion).toBeGreaterThanOrEqual(
+      subsetResult.baselineCohesion,
+    )
+    expect(subsetResult.avgCohesion).toBeGreaterThanOrEqual(80)
+
+    // Preferred opener locked on 6,000 tracks
+    const lockedId = 'large_3456'
+    const lockedResult = sequencePlaylist(largeCrate, {
+      maxTracks: null,
+      preferredOpenerId: lockedId,
+    })
+    expect(lockedResult.orderedTracks.length).toBe(count)
+    expect(lockedResult.orderedTracks[0].id).toBe(lockedId)
+    expect(lockedResult.avgCohesion).toBeGreaterThanOrEqual(80)
   })
 })

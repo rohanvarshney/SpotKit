@@ -225,31 +225,179 @@ function processSignatureAsset(
     const imageData = offCtx.getImageData(0, 0, targetW, targetH)
     const data = imageData.data
 
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i]
-      const g = data[i + 1]
-      const b = data[i + 2]
-      const a = data[i + 3]
+    let minX = targetW
+    let minY = targetH
+    let maxX = -1
+    let maxY = -1
 
-      if (mode === 'invert-white-bg') {
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b
-        const dark = lum > 242 ? 0 : Math.max(0, 255 - lum)
+    for (let y = 0; y < targetH; y += 1) {
+      for (let x = 0; x < targetW; x += 1) {
+        const i = (y * targetW + x) * 4
+        const r = data[i]
+        const g = data[i + 1]
+        const b = data[i + 2]
+        const a = data[i + 3]
+
+        let outAlpha: number
+        if (mode === 'invert-white-bg') {
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b
+          const dark = lum > 242 ? 0 : Math.max(0, 255 - lum)
+          outAlpha = Math.round((dark / 255) * a * 0.92)
+        } else {
+          outAlpha = Math.round(a * 0.92)
+        }
+
         data[i] = 255
         data[i + 1] = 255
         data[i + 2] = 255
-        data[i + 3] = Math.round((dark / 255) * a * 0.92)
-      } else {
-        data[i] = 255
-        data[i + 1] = 255
-        data[i + 2] = 255
-        data[i + 3] = Math.round(a * 0.92)
+        data[i + 3] = outAlpha
+
+        if (outAlpha > 8) {
+          if (x < minX) minX = x
+          if (y < minY) minY = y
+          if (x > maxX) maxX = x
+          if (y > maxY) maxY = y
+        }
       }
     }
 
     offCtx.putImageData(imageData, 0, 0)
+
+    if (maxX >= minX && maxY >= minY) {
+      const cropW = maxX - minX + 1
+      const cropH = maxY - minY + 1
+      const cropped = document.createElement('canvas')
+      cropped.width = cropW
+      cropped.height = cropH
+      const croppedCtx = cropped.getContext('2d')
+      if (croppedCtx) {
+        croppedCtx.imageSmoothingEnabled = true
+        croppedCtx.imageSmoothingQuality = 'high'
+        croppedCtx.drawImage(off, minX, minY, cropW, cropH, 0, 0, cropW, cropH)
+        return cropped
+      }
+    }
+
     return off
   } catch {
     return img
+  }
+}
+
+/**
+ * Downscales an image or canvas progressively in 2x steps to preserve thin
+ * strokes before drawing at the final target size.
+ */
+function drawCrispAsset(
+  ctx: CanvasRenderingContext2D,
+  asset: DrawableAsset,
+  x: number,
+  y: number,
+  dw: number,
+  dh: number,
+): void {
+  ctx.save()
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+
+  let current: DrawableAsset = asset
+  let { w: curW, h: curH } = getDrawableSize(current)
+
+  if (
+    typeof document !== 'undefined' &&
+    (curW > dw * 2 || curH > dh * 2)
+  ) {
+    while (curW > dw * 2 || curH > dh * 2) {
+      const nextW = Math.max(dw, Math.ceil(curW / 2))
+      const nextH = Math.max(dh, Math.ceil(curH / 2))
+      if (nextW === curW && nextH === curH) break
+
+      const stepCanvas = document.createElement('canvas')
+      stepCanvas.width = nextW
+      stepCanvas.height = nextH
+      const stepCtx = stepCanvas.getContext('2d')
+      if (!stepCtx) break
+
+      stepCtx.imageSmoothingEnabled = true
+      stepCtx.imageSmoothingQuality = 'high'
+      stepCtx.drawImage(current, 0, 0, nextW, nextH)
+      current = stepCanvas
+      curW = nextW
+      curH = nextH
+    }
+  }
+
+  ctx.drawImage(current, x, y, dw, dh)
+  ctx.restore()
+}
+
+export interface BrandPillLayout {
+  pillX: number
+  pillY: number
+  pillW: number
+  pillH: number
+  logo: { x: number; y: number; w: number; h: number } | null
+  dot: { cx: number; cy: number; r: number } | null
+  sig: { x: number; y: number; w: number; h: number } | null
+}
+
+/**
+ * Computes symmetric, centered geometry for the top-right brand + signature pill.
+ */
+export function computeBrandPillLayout(params: {
+  rightEdgeX: number
+  pillY: number
+  pillH: number
+  logoSize: { w: number; h: number } | null
+  sigSize: { w: number; h: number } | null
+}): BrandPillLayout | null {
+  const { rightEdgeX, pillY, pillH, logoSize, sigSize } = params
+  const logoH = 30
+  const sigH = 38
+  const padX = 30
+  const gap = 18
+  const dotR = 4
+  const dotD = dotR * 2
+
+  const logoW =
+    logoSize && logoSize.w > 0 && logoSize.h > 0
+      ? Math.max(1, Math.round((logoSize.w / logoSize.h) * logoH))
+      : 0
+  const sigW =
+    sigSize && sigSize.w > 0 && sigSize.h > 0
+      ? Math.max(1, Math.round((sigSize.w / sigSize.h) * sigH))
+      : 0
+
+  if (logoW === 0 && sigW === 0) return null
+
+  const hasBoth = logoW > 0 && sigW > 0
+  const contentW = hasBoth ? logoW + gap + dotD + gap + sigW : logoW + sigW
+  const pillW = Math.round(padX * 2 + contentW)
+  const pillX = rightEdgeX - pillW
+  const pillCy = pillY + pillH / 2
+  const startX = pillX + (pillW - contentW) / 2
+
+  return {
+    pillX,
+    pillY,
+    pillW,
+    pillH,
+    logo:
+      logoW > 0
+        ? { x: startX, y: pillCy - logoH / 2, w: logoW, h: logoH }
+        : null,
+    dot: hasBoth
+      ? { cx: startX + logoW + gap + dotR, cy: pillCy, r: dotR }
+      : null,
+    sig:
+      sigW > 0
+        ? {
+            x: hasBoth ? startX + logoW + gap + dotD + gap : startX,
+            y: pillCy - sigH / 2,
+            w: sigW,
+            h: sigH,
+          }
+        : null,
   }
 }
 
@@ -674,38 +822,60 @@ export async function renderMashupCardCanvas(
       sigRes.asset,
       'invert-white-bg',
     )
-    if (processedLogo || processedSig) {
-      const pillW = 280
-      const pillH = 66
-      const pillX = CANVAS_SIZE - pad - pillW
-      const pillY = 64
-      roundRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2)
+    const pillLayout = computeBrandPillLayout({
+      rightEdgeX: CANVAS_SIZE - pad,
+      pillY: 64,
+      pillH: 66,
+      logoSize: processedLogo ? getDrawableSize(processedLogo) : null,
+      sigSize: processedSig ? getDrawableSize(processedSig) : null,
+    })
+    if (pillLayout) {
+      roundRectPath(
+        ctx,
+        pillLayout.pillX,
+        pillLayout.pillY,
+        pillLayout.pillW,
+        pillLayout.pillH,
+        pillLayout.pillH / 2,
+      )
       ctx.fillStyle = 'rgba(255, 255, 255, 0.05)'
       ctx.fill()
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
       ctx.lineWidth = 1.5
       ctx.stroke()
 
-      let innerX = pillX + 24
-      if (processedLogo) {
-        const { w: lw, h: lh } = getDrawableSize(processedLogo)
-        const dh = 30
-        const dw = Math.round((lw / lh) * dh)
-        ctx.drawImage(processedLogo, innerX, pillY + (pillH - dh) / 2, dw, dh)
-        innerX += dw + 14
+      if (processedLogo && pillLayout.logo) {
+        drawCrispAsset(
+          ctx,
+          processedLogo,
+          pillLayout.logo.x,
+          pillLayout.logo.y,
+          pillLayout.logo.w,
+          pillLayout.logo.h,
+        )
       }
-      ctx.fillStyle = '#4ade80'
-      ctx.font = `700 18px ${FONT_SANS}`
-      ctx.textBaseline = 'middle'
-      ctx.fillText('•', innerX, pillY + pillH / 2)
-      innerX += 20
-      if (processedSig) {
-        const { w: sw, h: sh } = getDrawableSize(processedSig)
-        const dh = 38
-        const dw = Math.round((sw / sh) * dh)
-        ctx.drawImage(processedSig, innerX, pillY + (pillH - dh) / 2, dw, dh)
+      if (pillLayout.dot) {
+        ctx.beginPath()
+        ctx.arc(
+          pillLayout.dot.cx,
+          pillLayout.dot.cy,
+          pillLayout.dot.r,
+          0,
+          Math.PI * 2,
+        )
+        ctx.fillStyle = '#4ade80'
+        ctx.fill()
       }
-      ctx.textBaseline = 'top'
+      if (processedSig && pillLayout.sig) {
+        drawCrispAsset(
+          ctx,
+          processedSig,
+          pillLayout.sig.x,
+          pillLayout.sig.y,
+          pillLayout.sig.w,
+          pillLayout.sig.h,
+        )
+      }
     }
 
     // Dual Deck Stage

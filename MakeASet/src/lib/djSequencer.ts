@@ -7,6 +7,7 @@ import {
   computeCohesionScore,
   formatDuration,
   getCompatibleCamelotKeys,
+  parseCamelotCode,
 } from './camelotEngine'
 import type {
   AnalyzedTrack,
@@ -17,6 +18,419 @@ import type {
   SequencerOptions,
   SequencerResult,
 } from '../types/spotify'
+
+const LARGE_CRATE_THRESHOLD = 400
+
+// 24 Camelot indices: (num - 1) * 2 + (letter === 'B' ? 1 : 0)
+function camelotToIndex(code: CamelotCode): number {
+  const { num, letter } = parseCamelotCode(code)
+  return (num - 1) * 2 + (letter === 'B' ? 1 : 0)
+}
+
+const HARMONIC_SCORE_TABLE = new Uint8Array(24 * 24)
+const CAMELOT_PRIORITY_ORDER: Uint8Array[] = Array.from(
+  { length: 24 },
+  () => new Uint8Array(24),
+)
+
+;(() => {
+  for (let a = 0; a < 24; a += 1) {
+    const numA = Math.floor(a / 2) + 1
+    const letterA = a & 1
+    for (let b = 0; b < 24; b += 1) {
+      const numB = Math.floor(b / 2) + 1
+      const letterB = b & 1
+      const rawDiff = Math.abs(numA - numB)
+      const wheelDistance = Math.min(rawDiff, 12 - rawDiff)
+      const sameMode = letterA === letterB
+
+      let score: number
+      if (wheelDistance === 0 && sameMode) {
+        score = 50
+      } else if (wheelDistance === 0 && !sameMode) {
+        score = 46
+      } else if (wheelDistance === 1 && sameMode) {
+        score = 44
+      } else if (wheelDistance === 1 && !sameMode) {
+        score = 34
+      } else if (wheelDistance === 2 && sameMode) {
+        score = 28
+      } else if (wheelDistance === 5 && sameMode) {
+        score = 22
+      } else {
+        score = Math.max(4, 28 - wheelDistance * 4 - (sameMode ? 0 : 4))
+      }
+      HARMONIC_SCORE_TABLE[a * 24 + b] = score
+    }
+
+    const order = Array.from({ length: 24 }, (_, k) => k).sort(
+      (k1, k2) =>
+        HARMONIC_SCORE_TABLE[a * 24 + k2] - HARMONIC_SCORE_TABLE[a * 24 + k1],
+    )
+    CAMELOT_PRIORITY_ORDER[a] = Uint8Array.from(order)
+  }
+})()
+
+export interface PackedTrackFeatures {
+  camIdx: Uint8Array
+  bpm: Float64Array
+  energy: Float64Array
+}
+
+export function packTrackFeatures(
+  tracks: AnalyzedTrack[],
+): PackedTrackFeatures {
+  const n = tracks.length
+  const camIdx = new Uint8Array(n)
+  const bpm = new Float64Array(n)
+  const energy = new Float64Array(n)
+  for (let i = 0; i < n; i += 1) {
+    camIdx[i] = camelotToIndex(tracks[i].camelot)
+    bpm[i] = tracks[i].bpm
+    energy[i] = tracks[i].energy
+  }
+  return { camIdx, bpm, energy }
+}
+
+function scoreRawFeatures(
+  camA: number,
+  bpmA: number,
+  energyA: number,
+  camB: number,
+  bpmB: number,
+  energyB: number,
+): number {
+  const harmonicScore = HARMONIC_SCORE_TABLE[camA * 24 + camB]
+
+  const absDiff = Math.abs(bpmA - bpmB)
+  const halfTimeDiff = Math.abs(bpmA - bpmB * 2)
+  const doubleTimeDiff = Math.abs(bpmA * 2 - bpmB)
+
+  let effectiveBpmDiff = absDiff
+  let usedHalfDoubleTime = false
+
+  if (halfTimeDiff < absDiff && halfTimeDiff <= 6) {
+    effectiveBpmDiff = halfTimeDiff
+    usedHalfDoubleTime = true
+  } else if (doubleTimeDiff < absDiff && doubleTimeDiff <= 6) {
+    effectiveBpmDiff = doubleTimeDiff
+    usedHalfDoubleTime = true
+  }
+
+  let bpmScore: number
+  if (effectiveBpmDiff <= 0.5) {
+    bpmScore = usedHalfDoubleTime ? 38 : 40
+  } else if (effectiveBpmDiff <= 1.5) {
+    bpmScore = usedHalfDoubleTime ? 36 : 39
+  } else if (effectiveBpmDiff <= 3) {
+    bpmScore = usedHalfDoubleTime ? 33 : 36
+  } else {
+    const penalty = usedHalfDoubleTime ? 4 : 0
+    bpmScore = Math.max(0, Math.round(40 - effectiveBpmDiff * 2.1 - penalty))
+  }
+
+  const energyDiff = Math.abs(energyA - energyB)
+  const energyScore =
+    energyDiff <= 0.12
+      ? 10
+      : energyDiff <= 0.24
+        ? 8
+        : Math.max(1, Math.round(10 - energyDiff * 16))
+
+  return Math.min(100, Math.max(0, harmonicScore + bpmScore + energyScore))
+}
+
+export function scorePackedPair(
+  features: PackedTrackFeatures,
+  i: number,
+  j: number,
+): number {
+  if (i === j) return 100
+  return scoreRawFeatures(
+    features.camIdx[i],
+    features.bpm[i],
+    features.energy[i],
+    features.camIdx[j],
+    features.bpm[j],
+    features.energy[j],
+  )
+}
+
+export function computeFastCohesionScore(
+  a: AnalyzedTrack,
+  b: AnalyzedTrack,
+): number {
+  return scoreRawFeatures(
+    camelotToIndex(a.camelot),
+    a.bpm,
+    a.energy,
+    camelotToIndex(b.camelot),
+    b.bpm,
+    b.energy,
+  )
+}
+
+function lowerBound(arr: Float64Array, target: number): number {
+  let lo = 0
+  let hi = arr.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (arr[mid] < target) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  return lo
+}
+
+interface NeighborCandidate {
+  idx: number
+  direct: number
+  heuristic: number
+}
+
+interface CamelotBpmIndex {
+  n: number
+  features: PackedTrackFeatures
+  bucketTracks: Int32Array[]
+  bucketBpms: Float64Array[]
+  trackBucket: Uint8Array
+  trackPosInBucket: Int32Array
+}
+
+function buildCamelotBpmIndex(
+  tracks: AnalyzedTrack[],
+  features: PackedTrackFeatures,
+): CamelotBpmIndex {
+  const n = tracks.length
+  const buckets: number[][] = Array.from({ length: 24 }, () => [])
+  for (let i = 0; i < n; i += 1) {
+    buckets[features.camIdx[i]].push(i)
+  }
+
+  const bucketTracks: Int32Array[] = new Array(24)
+  const bucketBpms: Float64Array[] = new Array(24)
+  const trackBucket = new Uint8Array(n)
+  const trackPosInBucket = new Int32Array(n)
+
+  for (let k = 0; k < 24; k += 1) {
+    const list = buckets[k]
+    list.sort((a, b) => {
+      const bpmDiff = features.bpm[a] - features.bpm[b]
+      if (bpmDiff !== 0) return bpmDiff
+      return features.energy[a] - features.energy[b]
+    })
+
+    const m = list.length
+    const tArr = new Int32Array(m)
+    const bArr = new Float64Array(m)
+    for (let pos = 0; pos < m; pos += 1) {
+      const trackIdx = list[pos]
+      tArr[pos] = trackIdx
+      bArr[pos] = features.bpm[trackIdx]
+      trackBucket[trackIdx] = k
+      trackPosInBucket[trackIdx] = pos
+    }
+    bucketTracks[k] = tArr
+    bucketBpms[k] = bArr
+  }
+
+  return {
+    n,
+    features,
+    bucketTracks,
+    bucketBpms,
+    trackBucket,
+    trackPosInBucket,
+  }
+}
+
+class BucketCursorState {
+  readonly visited: Uint8Array
+  readonly remaining: Int32Array
+  private readonly nextFree: Int32Array[]
+  private readonly prevFree: Int32Array[]
+  private readonly index: CamelotBpmIndex
+  private readonly seenStamp: Int32Array
+  private stamp = 0
+
+  constructor(index: CamelotBpmIndex) {
+    this.index = index
+    this.visited = new Uint8Array(index.n)
+    this.remaining = new Int32Array(24)
+    this.nextFree = new Array(24)
+    this.prevFree = new Array(24)
+    this.seenStamp = new Int32Array(index.n)
+
+    for (let k = 0; k < 24; k += 1) {
+      const m = index.bucketTracks[k].length
+      this.remaining[k] = m
+      const nf = new Int32Array(m + 1)
+      const pf = new Int32Array(m + 1)
+      for (let i = 0; i <= m; i += 1) {
+        nf[i] = i
+        pf[i] = i
+      }
+      this.nextFree[k] = nf
+      this.prevFree[k] = pf
+    }
+  }
+
+  findNext(k: number, pos: number): number {
+    const nf = this.nextFree[k]
+    const m = nf.length - 1
+    if (pos >= m) return m
+    let x = pos < 0 ? 0 : pos
+    while (nf[x] !== x) {
+      x = nf[x]
+    }
+    let cur = pos < 0 ? 0 : pos
+    while (cur !== x) {
+      const nxt = nf[cur]
+      nf[cur] = x
+      cur = nxt
+    }
+    return x
+  }
+
+  findPrev(k: number, pos: number): number {
+    if (pos < 0) return -1
+    const pf = this.prevFree[k]
+    const m = pf.length - 1
+    let x = (pos >= m ? m - 1 : pos) + 1
+    while (pf[x] !== x) {
+      x = pf[x]
+    }
+    let cur = (pos >= m ? m - 1 : pos) + 1
+    while (cur !== x) {
+      const nxt = pf[cur]
+      pf[cur] = x
+      cur = nxt
+    }
+    return x - 1
+  }
+
+  markPermanentVisited(trackIdx: number): void {
+    if (this.visited[trackIdx] === 1) return
+    this.visited[trackIdx] = 1
+    const k = this.index.trackBucket[trackIdx]
+    const p = this.index.trackPosInBucket[trackIdx]
+    this.remaining[k] -= 1
+    this.nextFree[k][p] = this.findNext(k, p + 1)
+    this.prevFree[k][p + 1] = this.findPrev(k, p - 1) + 1
+  }
+
+  queryTopNeighbors(
+    currentIdx: number,
+    limit: number,
+    connectivity: Float64Array | null,
+    connWeight: number,
+    windowRadius: number,
+    maxBucketsToScan = 24,
+  ): NeighborCandidate[] {
+    const { features, bucketTracks, bucketBpms } = this.index
+    const curCam = features.camIdx[currentIdx]
+    const curBpm = features.bpm[currentIdx]
+    const order = CAMELOT_PRIORITY_ORDER[curCam]
+    const maxConnBonus = connectivity ? 100 * connWeight : 0
+
+    this.stamp += 1
+    const activeStamp = this.stamp
+    const top: NeighborCandidate[] = []
+
+    const pushCandidate = (candIdx: number) => {
+      if (this.seenStamp[candIdx] === activeStamp) return
+      this.seenStamp[candIdx] = activeStamp
+      const direct = scorePackedPair(features, currentIdx, candIdx)
+      const heuristic =
+        connectivity && connWeight > 0
+          ? direct + connectivity[candIdx] * connWeight
+          : direct
+
+      if (top.length < limit) {
+        top.push({ idx: candIdx, direct, heuristic })
+        if (top.length === limit) {
+          top.sort((a, b) => a.heuristic - b.heuristic)
+        }
+      } else if (heuristic > top[0].heuristic) {
+        top[0] = { idx: candIdx, direct, heuristic }
+        top.sort((a, b) => a.heuristic - b.heuristic)
+      }
+    }
+
+    const bpmTargets: number[] = [curBpm]
+    if (curBpm >= 90) bpmTargets.push(curBpm * 0.5)
+    if (curBpm <= 125) bpmTargets.push(curBpm * 2)
+
+    const bucketsLimit = Math.min(24, maxBucketsToScan)
+    for (let o = 0; o < bucketsLimit; o += 1) {
+      const k = order[o]
+      if (this.remaining[k] <= 0) continue
+
+      if (top.length === limit) {
+        const upperBound = HARMONIC_SCORE_TABLE[curCam * 24 + k] + 50 + maxConnBonus
+        if (upperBound <= top[0].heuristic) {
+          break
+        }
+      }
+
+      const bTracks = bucketTracks[k]
+      const bBpms = bucketBpms[k]
+      const m = bTracks.length
+
+      for (let t = 0; t < bpmTargets.length; t += 1) {
+        const targetBpm = bpmTargets[t]
+        const insertPos = lowerBound(bBpms, targetBpm)
+
+        let rPos = this.findNext(k, insertPos)
+        let rCollected = 0
+        while (rPos < m && rCollected < windowRadius) {
+          const candIdx = bTracks[rPos]
+          if (candIdx !== currentIdx && this.visited[candIdx] === 0) {
+            pushCandidate(candIdx)
+            rCollected += 1
+          }
+          rPos = this.findNext(k, rPos + 1)
+        }
+
+        let lPos = this.findPrev(k, insertPos - 1)
+        let lCollected = 0
+        while (lPos >= 0 && lCollected < windowRadius) {
+          const candIdx = bTracks[lPos]
+          if (candIdx !== currentIdx && this.visited[candIdx] === 0) {
+            pushCandidate(candIdx)
+            lCollected += 1
+          }
+          lPos = this.findPrev(k, lPos - 1)
+        }
+      }
+    }
+
+    // Fallback: if bounded window missed an available unvisited track (e.g. temp-visited lookahead)
+    if (top.length === 0) {
+      for (let o = 0; o < 24; o += 1) {
+        const k = order[o]
+        if (this.remaining[k] <= 0) continue
+        const bTracks = bucketTracks[k]
+        const m = bTracks.length
+        let pos = this.findNext(k, 0)
+        while (pos < m) {
+          const candIdx = bTracks[pos]
+          if (candIdx !== currentIdx && this.visited[candIdx] === 0) {
+            pushCandidate(candIdx)
+            break
+          }
+          pos = this.findNext(k, pos + 1)
+        }
+        if (top.length > 0) break
+      }
+    }
+
+    top.sort((a, b) => b.heuristic - a.heuristic)
+    return top
+  }
+}
 
 export function computeCrateStats(tracks: AnalyzedTrack[]): {
   camelotCounts: Record<CamelotCode, number>
@@ -74,10 +488,19 @@ export function evaluateTrackSequence(
   const unselectedTracks = allTracks.filter((t) => !selectedIds.has(t.id))
   const transitions: CohesionBreakdown[] = []
 
+  let sumCohesion = 0
+  let minCohesion = Infinity
+  let maxCohesion = -Infinity
+
   for (let i = 1; i < orderedTracks.length; i += 1) {
-    transitions.push(
-      computeCohesionScore(orderedTracks[i - 1], orderedTracks[i]),
+    const breakdown = computeCohesionScore(
+      orderedTracks[i - 1],
+      orderedTracks[i],
     )
+    transitions.push(breakdown)
+    sumCohesion += breakdown.totalScore
+    if (breakdown.totalScore < minCohesion) minCohesion = breakdown.totalScore
+    if (breakdown.totalScore > maxCohesion) maxCohesion = breakdown.totalScore
   }
 
   const avgCohesion =
@@ -85,19 +508,12 @@ export function evaluateTrackSequence(
       ? orderedTracks.length > 0
         ? 100
         : 0
-      : Math.round(
-          transitions.reduce((acc, t) => acc + t.totalScore, 0) /
-            transitions.length,
-        )
+      : Math.round(sumCohesion / transitions.length)
 
-  const minCohesion =
-    transitions.length === 0
-      ? avgCohesion
-      : Math.min(...transitions.map((t) => t.totalScore))
-  const maxCohesion =
-    transitions.length === 0
-      ? avgCohesion
-      : Math.max(...transitions.map((t) => t.totalScore))
+  if (transitions.length === 0) {
+    minCohesion = avgCohesion
+    maxCohesion = avgCohesion
+  }
 
   const { camelotCounts, bpmRange } = computeCrateStats(allTracks)
 
@@ -121,33 +537,47 @@ export function findBestInsertionPosition(
     return { index: 0, deltaScore: 100, newAvgCohesion: 100 }
   }
 
-  const baseSum = orderedTracks.reduce((sum, t, idx) => {
-    if (idx === 0) return 0
-    return sum + computeCohesionScore(orderedTracks[idx - 1], t).totalScore
-  }, 0)
+  const ordFeatures = packTrackFeatures(orderedTracks)
+  const candCam = camelotToIndex(track.camelot)
+  const candBpm = track.bpm
+  const candEnergy = track.energy
 
-  let bestIdx = orderedTracks.length
+  const len = orderedTracks.length
+  const edgeScores = new Float64Array(Math.max(0, len - 1))
+  let baseSum = 0
+  for (let idx = 1; idx < len; idx += 1) {
+    const s = scorePackedPair(ordFeatures, idx - 1, idx)
+    edgeScores[idx - 1] = s
+    baseSum += s
+  }
+
+  let bestIdx = len
   let bestSum = -1
 
-  for (let pos = 0; pos <= orderedTracks.length; pos += 1) {
+  for (let pos = 0; pos <= len; pos += 1) {
     let candidateSum = baseSum
-    if (pos > 0 && pos < orderedTracks.length) {
-      candidateSum -= computeCohesionScore(
-        orderedTracks[pos - 1],
-        orderedTracks[pos],
-      ).totalScore
+    if (pos > 0 && pos < len) {
+      candidateSum -= edgeScores[pos - 1]
     }
     if (pos > 0) {
-      candidateSum += computeCohesionScore(
-        orderedTracks[pos - 1],
-        track,
-      ).totalScore
+      candidateSum += scoreRawFeatures(
+        ordFeatures.camIdx[pos - 1],
+        ordFeatures.bpm[pos - 1],
+        ordFeatures.energy[pos - 1],
+        candCam,
+        candBpm,
+        candEnergy,
+      )
     }
-    if (pos < orderedTracks.length) {
-      candidateSum += computeCohesionScore(
-        track,
-        orderedTracks[pos],
-      ).totalScore
+    if (pos < len) {
+      candidateSum += scoreRawFeatures(
+        candCam,
+        candBpm,
+        candEnergy,
+        ordFeatures.camIdx[pos],
+        ordFeatures.bpm[pos],
+        ordFeatures.energy[pos],
+      )
     }
     if (candidateSum > bestSum) {
       bestSum = candidateSum
@@ -155,41 +585,13 @@ export function findBestInsertionPosition(
     }
   }
 
-  const newTransitions = orderedTracks.length
+  const newTransitions = len
   const newAvgCohesion = Math.round(bestSum / Math.max(1, newTransitions))
   return {
     index: bestIdx,
     deltaScore: bestSum - baseSum,
     newAvgCohesion,
   }
-}
-
-function makeScoreAccessor(tracks: AnalyzedTrack[]) {
-  const n = tracks.length
-  const useFlatCache = n <= 800
-  const flatCache = useFlatCache ? new Int16Array(n * n).fill(-1) : null
-  const sparseCache = useFlatCache ? null : new Map<string, number>()
-
-  const getScore = (i: number, j: number): number => {
-    if (i === j) return 100
-    if (flatCache) {
-      const idx = i * n + j
-      const cached = flatCache[idx]
-      if (cached !== -1) return cached
-      const score = computeCohesionScore(tracks[i], tracks[j]).totalScore
-      flatCache[idx] = score
-      flatCache[j * n + i] = score
-      return score
-    }
-    const key = i < j ? `${i}:${j}` : `${j}:${i}`
-    const cached = sparseCache!.get(key)
-    if (cached !== undefined) return cached
-    const score = computeCohesionScore(tracks[i], tracks[j]).totalScore
-    sparseCache!.set(key, score)
-    return score
-  }
-
-  return { getScore }
 }
 
 interface PendingSeedLog {
@@ -235,11 +637,7 @@ export function sequencePlaylist(
   const { camelotCounts, bpmRange } = computeCrateStats(tracks)
 
   if (n === 0) {
-    addLog(
-      'complete',
-      'LOCKED',
-      'No playable tracks available to sequence.',
-    )
+    addLog('complete', 'LOCKED', 'No playable tracks available to sequence.')
     return {
       orderedTracks: [],
       unselectedTracks: [],
@@ -329,17 +727,22 @@ export function sequencePlaylist(
     }
   }
 
-  // Densest ±4 BPM pocket
+  // Densest ±4 BPM pocket via O(N + U) frequency map
+  const bpmFreq = new Map<number, number>()
+  for (let i = 0; i < n; i += 1) {
+    const b = Math.round(tracks[i].bpm)
+    bpmFreq.set(b, (bpmFreq.get(b) ?? 0) + 1)
+  }
   let bestBpmCenter = bpmRange.median
   let bestBpmPocketCount = 0
-  for (const t of tracks) {
+  for (const center of bpmFreq.keys()) {
     let count = 0
-    for (const other of tracks) {
-      if (Math.abs(other.bpm - t.bpm) <= 4) count += 1
+    for (let d = -4; d <= 4; d += 1) {
+      count += bpmFreq.get(center + d) ?? 0
     }
     if (count > bestBpmPocketCount) {
       bestBpmPocketCount = count
-      bestBpmCenter = t.bpm
+      bestBpmCenter = center
     }
   }
 
@@ -358,27 +761,49 @@ export function sequencePlaylist(
   // =========================================================================
   // PHASE 2: MULTI-SEED RECURSIVE LOOKAHEAD SEARCH
   // =========================================================================
-  const { getScore } = makeScoreAccessor(tracks)
+  const features = packTrackFeatures(tracks)
+  const getScore = (i: number, j: number): number =>
+    scorePackedPair(features, i, j)
+
+  const isLargeCrate = n > LARGE_CRATE_THRESHOLD
+  const spatialIndex = isLargeCrate
+    ? buildCamelotBpmIndex(tracks, features)
+    : null
 
   // Connectivity score per track: average of its top 4 outgoing cohesion scores
   const connectivity = new Float64Array(n)
-  for (let i = 0; i < n; i += 1) {
-    const topScores: number[] = []
-    for (let j = 0; j < n; j += 1) {
-      if (i === j) continue
-      const s = getScore(i, j)
-      if (topScores.length < 4) {
-        topScores.push(s)
-        topScores.sort((a, b) => a - b)
-      } else if (s > topScores[0]) {
-        topScores[0] = s
-        topScores.sort((a, b) => a - b)
+  if (!isLargeCrate) {
+    for (let i = 0; i < n; i += 1) {
+      const topScores: number[] = []
+      for (let j = 0; j < n; j += 1) {
+        if (i === j) continue
+        const s = getScore(i, j)
+        if (topScores.length < 4) {
+          topScores.push(s)
+          topScores.sort((a, b) => a - b)
+        } else if (s > topScores[0]) {
+          topScores[0] = s
+          topScores.sort((a, b) => a - b)
+        }
       }
+      connectivity[i] =
+        topScores.length > 0
+          ? topScores.reduce((a, b) => a + b, 0) / topScores.length
+          : 50
     }
-    connectivity[i] =
-      topScores.length > 0
-        ? topScores.reduce((a, b) => a + b, 0) / topScores.length
-        : 50
+  } else {
+    const staticState = new BucketCursorState(spatialIndex!)
+    for (let i = 0; i < n; i += 1) {
+      let cands = staticState.queryTopNeighbors(i, 4, null, 0, 4, 4)
+      if (cands.length < 4) {
+        cands = staticState.queryTopNeighbors(i, 4, null, 0, 4, 24)
+      }
+      let sum = 0
+      for (let c = 0; c < cands.length; c += 1) {
+        sum += cands[c].direct
+      }
+      connectivity[i] = cands.length > 0 ? sum / cands.length : 50
+    }
   }
 
   const preferredIdx = options?.preferredOpenerId
@@ -393,6 +818,8 @@ export function sequencePlaylist(
       seedIndices.push(idx)
     }
   }
+
+  const maxSeeds = isLargeCrate ? 3 : 6
 
   if (preferredOpenerLocked) {
     addSeed(preferredIdx)
@@ -423,44 +850,59 @@ export function sequencePlaylist(
       seedIndices.map((i) => tracks[i].camelot),
     )
     for (const idx of byConnectivity) {
-      if (seedIndices.length >= 6) break
+      if (seedIndices.length >= maxSeeds) break
       if (!usedSeedKeys.has(tracks[idx].camelot)) {
         addSeed(idx)
         usedSeedKeys.add(tracks[idx].camelot)
       }
     }
 
-    // 4. Fill remaining seed slots up to 6
+    // 4. Fill remaining seed slots up to maxSeeds
     for (const idx of byConnectivity) {
-      if (seedIndices.length >= Math.min(6, n)) break
+      if (seedIndices.length >= Math.min(maxSeeds, n)) break
       addSeed(idx)
     }
   }
 
   // Baseline 1-step greedy sequence from seedIndices[0] for comparison
   const { baselineSeq, baselineSum } = (() => {
-    const visited = new Uint8Array(n)
     const first = seedIndices[0]
-    visited[first] = 1
     const seq: number[] = [first]
     let cur = first
     let total = 0
-    for (let step = 1; step < targetCount; step += 1) {
-      let bestNext = -1
-      let bestScore = -1
-      for (let j = 0; j < n; j += 1) {
-        if (visited[j]) continue
-        const s = getScore(cur, j)
-        if (s > bestScore) {
-          bestScore = s
-          bestNext = j
+
+    if (!isLargeCrate) {
+      const visited = new Uint8Array(n)
+      visited[first] = 1
+      for (let step = 1; step < targetCount; step += 1) {
+        let bestNext = -1
+        let bestScore = -1
+        for (let j = 0; j < n; j += 1) {
+          if (visited[j]) continue
+          const s = getScore(cur, j)
+          if (s > bestScore) {
+            bestScore = s
+            bestNext = j
+          }
         }
+        if (bestNext === -1) break
+        visited[bestNext] = 1
+        seq.push(bestNext)
+        total += bestScore
+        cur = bestNext
       }
-      if (bestNext === -1) break
-      visited[bestNext] = 1
-      seq.push(bestNext)
-      total += bestScore
-      cur = bestNext
+    } else {
+      const state = new BucketCursorState(spatialIndex!)
+      state.markPermanentVisited(first)
+      for (let step = 1; step < targetCount; step += 1) {
+        const best = state.queryTopNeighbors(cur, 1, null, 0, 6)
+        if (best.length === 0) break
+        const nextIdx = best[0].idx
+        state.markPermanentVisited(nextIdx)
+        seq.push(nextIdx)
+        total += best[0].direct
+        cur = nextIdx
+      }
     }
     return { baselineSeq: seq, baselineSum: total }
   })()
@@ -475,7 +917,7 @@ export function sequencePlaylist(
 
   /**
    * Recursive lookahead evaluator returning the best discounted cumulative score
-   * from `currentIdx` across `depth` steps ahead.
+   * from `currentIdx` across `depth` steps ahead (used for n <= 400).
    */
   const recursiveLookahead = (
     currentIdx: number,
@@ -488,7 +930,6 @@ export function sequencePlaylist(
     branchesExplored += 1
     if (depth <= 0 || stepsLeft <= 0) return 0
 
-    // Pick top `beamWidth` unvisited candidates from currentIdx
     const topCands: Array<{ idx: number; score: number }> = []
     for (let u = 0; u < unvisitedList.length; u += 1) {
       const cand = unvisitedList[u]
@@ -531,7 +972,7 @@ export function sequencePlaylist(
     return bestCumulative
   }
 
-  const runRecursiveSeed = (seedIdx: number) => {
+  const runRecursiveSeedSmall = (seedIdx: number) => {
     const visited = new Uint8Array(n)
     const seq: number[] = [seedIdx]
     visited[seedIdx] = 1
@@ -552,7 +993,6 @@ export function sequencePlaylist(
       } tracks to reach ${targetCount} tracks.`,
     })
 
-    // Maintain compact list of unvisited indices for speed
     let unvisitedList: number[] = []
     for (let i = 0; i < n; i += 1) {
       if (i !== seedIdx) unvisitedList.push(i)
@@ -565,7 +1005,6 @@ export function sequencePlaylist(
       const stepsRemaining = targetCount - step
       const unvisitedCount = unvisitedList.length
 
-      // Score all unvisited candidates with immediate cohesion + slight connectivity lookahead
       const scored: Array<{
         idx: number
         direct: number
@@ -575,7 +1014,6 @@ export function sequencePlaylist(
       for (let u = 0; u < unvisitedCount; u += 1) {
         const candIdx = unvisitedList[u]
         const direct = getScore(currentIdx, candIdx)
-        // Small connectivity weight avoids stranding isolated keys for full-crate runs
         const connBonus = connectivity[candIdx] * (isSubsetMode ? 0.04 : 0.08)
         scored.push({
           idx: candIdx,
@@ -590,7 +1028,6 @@ export function sequencePlaylist(
       let chosenIdx = immediateTop.idx
       let chosenDirect = immediateTop.direct
 
-      // Adaptive recursive lookahead depth so large 1000-track crates stay instant
       const lookaheadDepth =
         stepsRemaining <= 1
           ? 0
@@ -604,7 +1041,6 @@ export function sequencePlaylist(
         const beamCount = Math.min(4, scored.length)
         const candidates = scored.slice(0, beamCount)
 
-        // If top candidate is already a near-perfect lock and we aren't leaving a clash behind, still compare top beam
         let bestTrajectoryScore = -1
         let bestCandPos = 0
         const trajectoryScores: number[] = []
@@ -655,7 +1091,6 @@ export function sequencePlaylist(
       directSum += chosenDirect
       unvisitedList = unvisitedList.filter((id) => id !== chosenIdx)
 
-      // Emit periodic informative narration for notable transitions on this path
       const prevTrack = tracks[currentIdx]
       const nextTrack = tracks[chosenIdx]
       const breakdown = computeCohesionScore(prevTrack, nextTrack)
@@ -689,11 +1124,135 @@ export function sequencePlaylist(
     }
   }
 
-  const seedResults = seedIndices.map((seedIdx) => runRecursiveSeed(seedIdx))
+  const runRecursiveSeedLarge = (seedIdx: number) => {
+    const state = new BucketCursorState(spatialIndex!)
+    state.markPermanentVisited(seedIdx)
+    const seq: number[] = [seedIdx]
+
+    const seedLogs: PendingSeedLog[] = []
+    let seedBacktracks = 0
+    let directSum = 0
+
+    const openerTrack = tracks[seedIdx]
+    seedLogs.push({
+      phase: 'recursive',
+      badge: 'RECURSIVE',
+      message: `${
+        preferredOpenerLocked ? 'Locked user-selected opener' : 'Anchored opener'
+      }: "${openerTrack.name}" (${openerTrack.camelot} • ${openerTrack.bpm} BPM).`,
+      detail: `Exploring indexed recursive lookahead branches across remaining ${(n - 1).toLocaleString()} tracks to reach ${targetCount.toLocaleString()} tracks.`,
+    })
+
+    const connWeight = isSubsetMode ? 0.04 : 0.08
+    let milestoneCount = 0
+
+    for (let step = 1; step < targetCount; step += 1) {
+      const currentIdx = seq[seq.length - 1]
+      const stepsRemaining = targetCount - step
+
+      const candidates = state.queryTopNeighbors(
+        currentIdx,
+        6,
+        connectivity,
+        connWeight,
+        6,
+      )
+      if (candidates.length === 0) break
+
+      const immediateTop = candidates[0]
+      let chosenIdx = immediateTop.idx
+      let chosenDirect = immediateTop.direct
+
+      if (stepsRemaining > 1 && candidates.length > 1) {
+        const beamCount = Math.min(3, candidates.length)
+        let bestTrajectoryScore = -1
+        let bestCandPos = 0
+        const trajectoryScores: number[] = []
+
+        for (let b = 0; b < beamCount; b += 1) {
+          const cand = candidates[b]
+          state.visited[cand.idx] = 2
+          const futureBest = state.queryTopNeighbors(
+            cand.idx,
+            1,
+            null,
+            0,
+            4,
+          )
+          branchesExplored += 1
+          state.visited[cand.idx] = 0
+
+          const futureScore = futureBest.length > 0 ? futureBest[0].direct : 0
+          const trajectory = cand.direct + 0.75 * futureScore
+          trajectoryScores.push(trajectory)
+          if (trajectory > bestTrajectoryScore) {
+            bestTrajectoryScore = trajectory
+            bestCandPos = b
+          }
+        }
+
+        if (bestCandPos !== 0) {
+          const picked = candidates[bestCandPos]
+          chosenIdx = picked.idx
+          chosenDirect = picked.direct
+          seedBacktracks += 1
+          totalBacktracksCount += 1
+
+          if (seedLogs.length < 18) {
+            const skippedTrack = tracks[immediateTop.idx]
+            const chosenTrack = tracks[chosenIdx]
+            seedLogs.push({
+              phase: 'backtrack',
+              badge: 'BACKTRACK',
+              message: `Depth-2 pivot at slot #${step + 1}: bypassed "${skippedTrack.name}" (${skippedTrack.camelot}, ${immediateTop.direct}%) for "${chosenTrack.name}" (${chosenTrack.camelot} • ${chosenTrack.bpm} BPM).`,
+              detail: `Lookahead prevented a harmonic bottleneck down the chain, improving 2-step trajectory from ${Math.round(trajectoryScores[0])} → ${Math.round(bestTrajectoryScore)} pts.`,
+              scoreImpact: `${chosenDirect}% immediate`,
+            })
+          }
+        }
+      }
+
+      state.markPermanentVisited(chosenIdx)
+      seq.push(chosenIdx)
+      directSum += chosenDirect
+
+      if (milestoneCount < 6 && seedLogs.length < 18) {
+        const prevTrack = tracks[currentIdx]
+        const nextTrack = tracks[chosenIdx]
+        if (step <= 3 || step % Math.max(4, Math.floor(targetCount / 6)) === 0) {
+          const breakdown = computeCohesionScore(prevTrack, nextTrack)
+          milestoneCount += 1
+          seedLogs.push({
+            phase: 'recursive',
+            badge: 'RECURSIVE',
+            message: `Slot #${step} → #${step + 1}: "${prevTrack.name}" → "${nextTrack.name}" (${breakdown.totalScore}% cohesion).`,
+            detail: `${breakdown.harmonicLabel} • ${breakdown.bpmLabel}`,
+            scoreImpact: `${breakdown.totalScore}% match`,
+          })
+        }
+      }
+    }
+
+    const avg =
+      targetCount <= 1 ? 100 : directSum / Math.max(1, targetCount - 1)
+
+    return {
+      seq,
+      sum: directSum,
+      avg,
+      seedBacktracks,
+      seedLogs,
+    }
+  }
+
+  const seedResults = seedIndices.map((seedIdx) =>
+    isLargeCrate
+      ? runRecursiveSeedLarge(seedIdx)
+      : runRecursiveSeedSmall(seedIdx),
+  )
   seedResults.sort((a, b) => b.sum - a.sum)
   const winningSeed = seedResults[0]
 
-  // Append winning seed's recursive & backtrack narration logs
   for (const entry of winningSeed.seedLogs) {
     addLog(entry.phase, entry.badge, entry.message, entry.detail, entry.scoreImpact)
   }
@@ -734,8 +1293,6 @@ export function sequencePlaylist(
     let improvedInPass = false
 
     // 3A. 2-Opt Sub-Segment Reversal (window 2..10)
-    // Because computeCohesionScore totalScore is symmetric, reversing seq[i..j] preserves
-    // all internal transition scores and only alters the two boundary edges!
     let best2OptDelta = 0
     let best2OptI = -1
     let best2OptJ = -1
@@ -762,7 +1319,6 @@ export function sequencePlaylist(
     }
 
     if (best2OptDelta > 0 && best2OptI !== -1) {
-      // Reverse currentSeq[best2OptI .. best2OptJ] in place
       let lo = best2OptI
       let hi = best2OptJ
       while (lo < hi) {
@@ -786,7 +1342,6 @@ export function sequencePlaylist(
     }
 
     // 3B. Weakest-Link Single-Track Relocation
-    // Prioritize tracks adjacent to weakest transitions when L is large
     const edgeList: Array<{ pos: number; score: number }> = []
     for (let i = startMutableIdx; i < L; i += 1) {
       const left = i > 0 ? getScore(currentSeq[i - 1], currentSeq[i]) : 100
@@ -797,7 +1352,19 @@ export function sequencePlaylist(
     edgeList.sort((a, b) => a.score - b.score)
 
     const candidatesToRelocate =
-      L <= 160 ? edgeList : edgeList.slice(0, 45)
+      L <= 160
+        ? edgeList
+        : L <= LARGE_CRATE_THRESHOLD
+          ? edgeList.slice(0, 45)
+          : edgeList.slice(0, 25)
+
+    let positionsByCamelot: number[][] | null = null
+    if (L > LARGE_CRATE_THRESHOLD) {
+      positionsByCamelot = Array.from({ length: 24 }, () => [])
+      for (let p = startMutableIdx; p < L; p += 1) {
+        positionsByCamelot[features.camIdx[currentSeq[p]]].push(p)
+      }
+    }
 
     let bestRelocDelta = 0
     let bestFromPos = -1
@@ -815,9 +1382,41 @@ export function sequencePlaylist(
           : 0
       const removalDelta = joinedEdge - (leftEdge + rightEdge)
 
-      for (let targetPos = startMutableIdx; targetPos < L; targetPos += 1) {
-        if (targetPos === fromPos) continue
-        // Removing fromPos shifts indices > fromPos down by 1; insert at targetPos in the shortened array
+      let targetPositions: number[] | null = null
+      if (positionsByCamelot) {
+        const compat = getCompatibleCamelotKeys(tracks[trackIdx].camelot)
+        const compatIndices = [
+          camelotToIndex(compat.exact),
+          camelotToIndex(compat.relative),
+          camelotToIndex(compat.fifthUp),
+          camelotToIndex(compat.fifthDown),
+        ]
+        const gathered: number[] = []
+        const seenPos = new Set<number>()
+        for (const k of compatIndices) {
+          const list = positionsByCamelot[k]
+          const step = list.length > 40 ? Math.ceil(list.length / 40) : 1
+          for (let idx = 0; idx < list.length && gathered.length < 160; idx += step) {
+            const tp = list[idx]
+            if (tp !== fromPos && !seenPos.has(tp)) {
+              seenPos.add(tp)
+              gathered.push(tp)
+            }
+          }
+        }
+        const loLocal = Math.max(startMutableIdx, fromPos - 10)
+        const hiLocal = Math.min(L - 1, fromPos + 10)
+        for (let tp = loLocal; tp <= hiLocal; tp += 1) {
+          if (tp !== fromPos && !seenPos.has(tp)) {
+            seenPos.add(tp)
+            gathered.push(tp)
+          }
+        }
+        targetPositions = gathered
+      }
+
+      const evalTarget = (targetPos: number) => {
+        if (targetPos === fromPos) return
         const prevInShort =
           targetPos === 0
             ? -1
@@ -849,6 +1448,16 @@ export function sequencePlaylist(
           bestInsertPos = targetPos
         }
       }
+
+      if (targetPositions) {
+        for (let t = 0; t < targetPositions.length; t += 1) {
+          evalTarget(targetPositions[t])
+        }
+      } else {
+        for (let targetPos = startMutableIdx; targetPos < L; targetPos += 1) {
+          evalTarget(targetPos)
+        }
+      }
     }
 
     if (bestRelocDelta > 0 && bestFromPos !== -1) {
@@ -869,15 +1478,6 @@ export function sequencePlaylist(
 
     // 3C. Subset Pool Swap Upgrades (when targetCount < tracks.length)
     if (isSubsetMode) {
-      const inSeq = new Uint8Array(n)
-      for (const idx of currentSeq) inSeq[idx] = 1
-
-      const pool: number[] = []
-      for (let i = 0; i < n; i += 1) {
-        if (!inSeq[i]) pool.push(i)
-      }
-
-      // Rank sequence positions by weakest neighborhood score
       const posScores: Array<{ pos: number; localSum: number }> = []
       for (let pos = startMutableIdx; pos < L; pos += 1) {
         const left = pos > 0 ? getScore(currentSeq[pos - 1], currentSeq[pos]) : 100
@@ -887,28 +1487,83 @@ export function sequencePlaylist(
       }
       posScores.sort((a, b) => a.localSum - b.localSum)
 
-      const targetPositions =
-        L <= 80 ? posScores : posScores.slice(0, 30)
+      const targetPositions = L <= 80 ? posScores : posScores.slice(0, 30)
 
       let bestSwapDelta = 0
       let bestSwapPos = -1
       let bestPoolIdx = -1
 
-      for (const { pos } of targetPositions) {
-        const oldIdx = currentSeq[pos]
-        const oldEdges =
-          (pos > 0 ? getScore(currentSeq[pos - 1], oldIdx) : 0) +
-          (pos < L - 1 ? getScore(oldIdx, currentSeq[pos + 1]) : 0)
+      if (!isLargeCrate) {
+        const inSeq = new Uint8Array(n)
+        for (const idx of currentSeq) inSeq[idx] = 1
 
-        for (const candIdx of pool) {
-          const newEdges =
-            (pos > 0 ? getScore(currentSeq[pos - 1], candIdx) : 0) +
-            (pos < L - 1 ? getScore(candIdx, currentSeq[pos + 1]) : 0)
-          const delta = newEdges - oldEdges
-          if (delta > bestSwapDelta) {
-            bestSwapDelta = delta
-            bestSwapPos = pos
-            bestPoolIdx = candIdx
+        const pool: number[] = []
+        for (let i = 0; i < n; i += 1) {
+          if (!inSeq[i]) pool.push(i)
+        }
+
+        for (const { pos } of targetPositions) {
+          const oldIdx = currentSeq[pos]
+          const oldEdges =
+            (pos > 0 ? getScore(currentSeq[pos - 1], oldIdx) : 0) +
+            (pos < L - 1 ? getScore(oldIdx, currentSeq[pos + 1]) : 0)
+
+          for (const candIdx of pool) {
+            const newEdges =
+              (pos > 0 ? getScore(currentSeq[pos - 1], candIdx) : 0) +
+              (pos < L - 1 ? getScore(candIdx, currentSeq[pos + 1]) : 0)
+            const delta = newEdges - oldEdges
+            if (delta > bestSwapDelta) {
+              bestSwapDelta = delta
+              bestSwapPos = pos
+              bestPoolIdx = candIdx
+            }
+          }
+        }
+      } else {
+        const poolState = new BucketCursorState(spatialIndex!)
+        for (let i = 0; i < currentSeq.length; i += 1) {
+          poolState.markPermanentVisited(currentSeq[i])
+        }
+
+        for (const { pos } of targetPositions) {
+          const oldIdx = currentSeq[pos]
+          const oldEdges =
+            (pos > 0 ? getScore(currentSeq[pos - 1], oldIdx) : 0) +
+            (pos < L - 1 ? getScore(oldIdx, currentSeq[pos + 1]) : 0)
+
+          const candSet = new Set<number>()
+          if (pos > 0) {
+            const leftCands = poolState.queryTopNeighbors(
+              currentSeq[pos - 1],
+              10,
+              null,
+              0,
+              6,
+            )
+            for (const c of leftCands) candSet.add(c.idx)
+          }
+          if (pos < L - 1) {
+            const rightCands = poolState.queryTopNeighbors(
+              currentSeq[pos + 1],
+              10,
+              null,
+              0,
+              6,
+            )
+            for (const c of rightCands) candSet.add(c.idx)
+          }
+
+          for (const candIdx of candSet) {
+            const newEdges =
+              (pos > 0 ? getScore(currentSeq[pos - 1], candIdx) : 0) +
+              (pos < L - 1 ? getScore(candIdx, currentSeq[pos + 1]) : 0)
+            const delta = newEdges - oldEdges
+            if (delta > bestSwapDelta) {
+              bestSwapDelta = delta
+              bestSwapPos = pos
+              bestPoolIdx = candIdx
+            }
           }
         }
       }

@@ -63,6 +63,10 @@ interface PlaylistResultViewProps {
 
 type LogFilter = 'all' | 'scan' | 'recursive' | 'iterate'
 
+const TRACKLIST_PAGE_SIZE = 100
+const OPENER_OPTION_LIMIT = 200
+const POOL_PAGE_SIZE = 40
+
 function featureSourceTag(track: AnalyzedTrack): string {
   switch (track.featureSource) {
     case 'spotify':
@@ -180,8 +184,56 @@ export function PlaylistResultView({
   const [editBpm, setEditBpm] = useState<string>('')
   const [editCamelot, setEditCamelot] = useState<CamelotCode>('8A')
 
-  // Unselected pool search
+  // Unselected pool search & pagination
   const [poolSearch, setPoolSearch] = useState('')
+  const [openerSearch, setOpenerSearch] = useState('')
+
+  const tracklistPaginationKey = `${orderedTracks.length}:${orderedTracks[0]?.id ?? ''}:${orderedTracks[orderedTracks.length - 1]?.id ?? ''}`
+  const [tracklistLimitState, setTracklistLimitState] = useState<{
+    key: string
+    limit: number
+  }>({ key: '', limit: TRACKLIST_PAGE_SIZE })
+  const visibleTrackLimit =
+    tracklistLimitState.key === tracklistPaginationKey
+      ? tracklistLimitState.limit
+      : TRACKLIST_PAGE_SIZE
+
+  const poolPaginationKey = `${unselectedTracks.length}:${poolSearch}`
+  const [poolLimitState, setPoolLimitState] = useState<{
+    key: string
+    limit: number
+  }>({ key: '', limit: POOL_PAGE_SIZE })
+  const visiblePoolLimit =
+    poolLimitState.key === poolPaginationKey
+      ? poolLimitState.limit
+      : POOL_PAGE_SIZE
+
+  const visibleOrderedTracks = useMemo(
+    () => orderedTracks.slice(0, visibleTrackLimit),
+    [orderedTracks, visibleTrackLimit],
+  )
+
+  const filteredOpenerTracks = useMemo(() => {
+    const q = openerSearch.trim().toLowerCase()
+    const base = q
+      ? crate.tracks.filter((t) =>
+          `${t.name} ${t.artistNames} ${t.camelot} ${t.musicalKey} ${t.bpm}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : crate.tracks
+    const sliced = base.slice(0, OPENER_OPTION_LIMIT)
+    if (draftOpenerId && !sliced.some((t) => t.id === draftOpenerId)) {
+      const selected = crate.tracks.find((t) => t.id === draftOpenerId)
+      if (selected) {
+        return {
+          options: [selected, ...sliced],
+          totalMatched: base.length,
+        }
+      }
+    }
+    return { options: sliced, totalMatched: base.length }
+  }, [crate.tracks, openerSearch, draftOpenerId])
 
   const sequencedCamelotCounts = useMemo(() => {
     const counts = Object.fromEntries(
@@ -206,6 +258,15 @@ export function PlaylistResultView({
       return hay.includes(q)
     })
   }, [unselectedTracks, poolSearch])
+
+  const visiblePoolWithSlots = useMemo(
+    () =>
+      filteredPool.slice(0, visiblePoolLimit).map((track) => ({
+        track,
+        bestSlot: findBestInsertionPosition(track, orderedTracks),
+      })),
+    [filteredPool, visiblePoolLimit, orderedTracks],
+  )
 
   const deltaVsBaseline = result.avgCohesion - result.baselineCohesion
   const showEstimationNote = crate.featureSummary.estimated > 0
@@ -671,6 +732,17 @@ export function PlaylistResultView({
             <label htmlFor="openerSelect" className="controlLabel">
               Opening Track Lock
             </label>
+            {crate.tracks.length > 250 && (
+              <input
+                type="text"
+                className="input smallInput"
+                style={{ marginBottom: '6px' }}
+                placeholder="Filter opening tracks by title, artist, key, or BPM…"
+                value={openerSearch}
+                onChange={(e) => setOpenerSearch(e.target.value)}
+                aria-label="Filter opening tracks"
+              />
+            )}
             <select
               id="openerSelect"
               className="select"
@@ -680,12 +752,19 @@ export function PlaylistResultView({
               <option value="">
                 Auto-Select Optimal Opener (Multi-Seed Search)
               </option>
-              {crate.tracks.map((t) => (
+              {filteredOpenerTracks.options.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name} — {t.artistNames} ({t.camelot} • {t.bpm} BPM)
                 </option>
               ))}
             </select>
+            {filteredOpenerTracks.totalMatched > OPENER_OPTION_LIMIT && (
+              <span className="mutedSmall">
+                Showing {OPENER_OPTION_LIMIT} of{' '}
+                {filteredOpenerTracks.totalMatched.toLocaleString()} tracks —
+                type above to search
+              </span>
+            )}
           </div>
         </div>
       </form>
@@ -823,10 +902,12 @@ export function PlaylistResultView({
       <div className="card tracklistCard">
         <div className="tracklistHeader">
           <div>
-            <h3>Generated DJ Tracklist ({orderedTracks.length} songs)</h3>
+            <h3>Generated DJ Tracklist ({orderedTracks.length.toLocaleString()} songs)</h3>
             <p className="mutedSmall">
               Nudge tracks up/down, tune BPM &amp; song keys inline, or inspect
               transition cohesion between each pair.
+              {orderedTracks.length > visibleTrackLimit &&
+                ` Showing ${visibleOrderedTracks.length.toLocaleString()} of ${orderedTracks.length.toLocaleString()} tracks.`}
             </p>
           </div>
           <button
@@ -834,12 +915,12 @@ export function PlaylistResultView({
             className="button secondary small"
             onClick={() => void handleCopyTracklist()}
           >
-            {copiedText ? '✓ Copied Tracklist' : '📋 Copy Tracklist Text'}
+            {copiedText ? '✓ Copied Text' : '📋 Copy Tracklist Text'}
           </button>
         </div>
 
         <div className="finalTracklist">
-          {orderedTracks.map((track, idx) => {
+          {visibleOrderedTracks.map((track, idx) => {
             const transition = idx > 0 ? transitions[idx - 1] : null
             return (
               <div key={track.id}>
@@ -987,6 +1068,49 @@ export function PlaylistResultView({
             )
           })}
         </div>
+
+        {orderedTracks.length > visibleTrackLimit && (
+          <div className="loadMoreRow">
+            <button
+              type="button"
+              className="button secondary small"
+              onClick={() =>
+                setTracklistLimitState({
+                  key: tracklistPaginationKey,
+                  limit: visibleTrackLimit + TRACKLIST_PAGE_SIZE,
+                })
+              }
+            >
+              Show{' '}
+              {Math.min(
+                TRACKLIST_PAGE_SIZE,
+                orderedTracks.length - visibleTrackLimit,
+              ).toLocaleString()}{' '}
+              More (
+              {(orderedTracks.length - visibleTrackLimit).toLocaleString()}{' '}
+              remaining)
+            </button>
+            {orderedTracks.length - visibleTrackLimit > 250 && (
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() =>
+                  setTracklistLimitState({
+                    key: tracklistPaginationKey,
+                    limit: visibleTrackLimit + 500,
+                  })
+                }
+              >
+                Show{' '}
+                {Math.min(
+                  500,
+                  orderedTracks.length - visibleTrackLimit,
+                ).toLocaleString()}{' '}
+                More
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Unselected Crate Pool (when subset X < total tracks) */}
@@ -995,7 +1119,7 @@ export function PlaylistResultView({
           <div className="poolHeader">
             <div>
               <h3>
-                Unselected Crate Pool ({unselectedTracks.length} remaining
+                Unselected Crate Pool ({unselectedTracks.length.toLocaleString()} remaining
                 tracks)
               </h3>
               <p className="mutedSmall">
@@ -1013,54 +1137,75 @@ export function PlaylistResultView({
           </div>
 
           <div className="poolList">
-            {filteredPool.slice(0, 80).map((track) => {
-              const bestSlot = findBestInsertionPosition(track, orderedTracks)
-              return (
-                <div key={track.id} className="poolRow">
-                  <div className="poolLeft">
-                    {track.albumArtUrl ? (
-                      <img
-                        src={track.albumArtUrl}
-                        alt={track.albumName}
-                        className="trackThumbSmall"
-                        loading="lazy"
-                        onError={(e) =>
-                          applyFallbackImageOnError(
-                            e.currentTarget,
-                            track.fallbackAlbumArtUrl,
-                          )
-                        }
-                      />
-                    ) : (
-                      <div className="trackThumbSmall placeholderArt">🎵</div>
-                    )}
-                    <div className="finalTrackMain">
-                      <div className="trackTitle">{track.name}</div>
-                      <div className="trackArtist">
-                        {track.artistNames} • {track.albumName} (
-                        {formatDuration(track.durationMs)})
-                      </div>
+            {visiblePoolWithSlots.map(({ track, bestSlot }) => (
+              <div key={track.id} className="poolRow">
+                <div className="poolLeft">
+                  {track.albumArtUrl ? (
+                    <img
+                      src={track.albumArtUrl}
+                      alt={track.albumName}
+                      className="trackThumbSmall"
+                      loading="lazy"
+                      onError={(e) =>
+                        applyFallbackImageOnError(
+                          e.currentTarget,
+                          track.fallbackAlbumArtUrl,
+                        )
+                      }
+                    />
+                  ) : (
+                    <div className="trackThumbSmall placeholderArt">🎵</div>
+                  )}
+                  <div className="finalTrackMain">
+                    <div className="trackTitle">{track.name}</div>
+                    <div className="trackArtist">
+                      {track.artistNames} • {track.albumName} (
+                      {formatDuration(track.durationMs)})
                     </div>
                   </div>
-                  <div className="poolRight">
-                    <span className="camelotBadge">
-                      {track.camelot} ({track.musicalKey})
-                    </span>
-                    <span className="bpmBadge">{track.bpm} BPM</span>
-                    <button
-                      type="button"
-                      className="button reEditBtn small"
-                      onClick={() => onInsertTrackAtBestSpot(track)}
-                      title={`Insert at #${bestSlot.index + 1} (projected avg cohesion ${bestSlot.newAvgCohesion}%)`}
-                    >
-                      + Insert at #{bestSlot.index + 1} ({bestSlot.newAvgCohesion}
-                      %)
-                    </button>
-                  </div>
                 </div>
-              )
-            })}
+                <div className="poolRight">
+                  <span className="camelotBadge">
+                    {track.camelot} ({track.musicalKey})
+                  </span>
+                  <span className="bpmBadge">{track.bpm} BPM</span>
+                  <button
+                    type="button"
+                    className="button reEditBtn small"
+                    onClick={() => onInsertTrackAtBestSpot(track)}
+                    title={`Insert at #${bestSlot.index + 1} (projected avg cohesion ${bestSlot.newAvgCohesion}%)`}
+                  >
+                    + Insert at #{bestSlot.index + 1} ({bestSlot.newAvgCohesion}
+                    %)
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
+
+          {filteredPool.length > visiblePoolLimit && (
+            <div className="loadMoreRow">
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() =>
+                  setPoolLimitState({
+                    key: poolPaginationKey,
+                    limit: visiblePoolLimit + POOL_PAGE_SIZE,
+                  })
+                }
+              >
+                Show{' '}
+                {Math.min(
+                  POOL_PAGE_SIZE,
+                  filteredPool.length - visiblePoolLimit,
+                ).toLocaleString()}{' '}
+                More (
+                {(filteredPool.length - visiblePoolLimit).toLocaleString()}{' '}
+                remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
