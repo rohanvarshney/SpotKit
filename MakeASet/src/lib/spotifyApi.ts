@@ -17,6 +17,10 @@ import type {
   TrackSourceOrigin,
 } from '../types/spotify'
 import {
+  getCachedLikedSongs,
+  setCachedLikedSongs,
+} from '../../../shared/likedSongsCache'
+import {
   estimateTrackAudioFeatures,
   parsePlaylistId,
   parseTrackId,
@@ -375,6 +379,7 @@ export async function fetchAndAnalyzeCrate(options: {
   sourceMode: SourceMode
   playlistUrl?: string
   skipFeatureCache?: boolean
+  skipLikedSongsCache?: boolean
   onProgress: (progress: AnalysisProgress) => void
 }): Promise<AnalyzedCrate> {
   const {
@@ -382,6 +387,7 @@ export async function fetchAndAnalyzeCrate(options: {
     sourceMode,
     playlistUrl,
     skipFeatureCache = false,
+    skipLikedSongsCache = false,
     onProgress,
   } = options
   const recentLogs: string[] = []
@@ -413,26 +419,57 @@ export async function fetchAndAnalyzeCrate(options: {
   let playlistMeta: SpotifyPlaylistMeta | null = null
 
   if (sourceMode === 'liked' || sourceMode === 'both') {
-    const savedItems = await fetchLikedTracks(
-      accessToken,
-      (fetched, total, sampleTitle) => {
-        if (sampleTitle) pushLog(`Liked: ${sampleTitle}`)
-        const ratio = total > 0 ? Math.min(1, fetched / total) : 0.5
-        onProgress({
-          stage: 'sources',
-          stageLabel: 'Importing Your Liked Songs',
-          detail: `Loaded ${fetched.toLocaleString()} of ${total.toLocaleString()} Liked Songs…`,
-          tracksFetched: fetched,
-          tracksTotal: total,
-          tracksAnalyzed: 0,
-          spotifyMatchedCount: 0,
-          reccoMatchedCount: 0,
-          estimatedCount: 0,
-          recentLogs: [...recentLogs],
-          percent: Math.round(6 + ratio * (sourceMode === 'both' ? 18 : 34)),
-        })
-      },
-    )
+    const cachedLiked = skipLikedSongsCache
+      ? null
+      : await getCachedLikedSongs<SpotifyTrackFull>(user.id)
+
+    let savedItems: SpotifySavedTrackItem[]
+    if (cachedLiked) {
+      savedItems = cachedLiked.items.filter(
+        (item): item is SpotifySavedTrackItem =>
+          Boolean(item?.track && item.track.id && !item.track.is_local),
+      )
+      pushLog(
+        `Restored ${savedItems.length.toLocaleString()} Liked Songs from shared SpotKit cache`,
+      )
+      onProgress({
+        stage: 'sources',
+        stageLabel: 'Importing Your Liked Songs',
+        detail: `Restored ${savedItems.length.toLocaleString()} Liked Songs from shared cache…`,
+        tracksFetched: savedItems.length,
+        tracksTotal: savedItems.length,
+        tracksAnalyzed: 0,
+        spotifyMatchedCount: 0,
+        reccoMatchedCount: 0,
+        estimatedCount: 0,
+        recentLogs: [...recentLogs],
+        percent: sourceMode === 'both' ? 24 : 40,
+      })
+    } else {
+      savedItems = await fetchLikedTracks(
+        accessToken,
+        (fetched, total, sampleTitle) => {
+          if (sampleTitle) pushLog(`Liked: ${sampleTitle}`)
+          const ratio = total > 0 ? Math.min(1, fetched / total) : 0.5
+          onProgress({
+            stage: 'sources',
+            stageLabel: 'Importing Your Liked Songs',
+            detail: `Loaded ${fetched.toLocaleString()} of ${total.toLocaleString()} Liked Songs…`,
+            tracksFetched: fetched,
+            tracksTotal: total,
+            tracksAnalyzed: 0,
+            spotifyMatchedCount: 0,
+            reccoMatchedCount: 0,
+            estimatedCount: 0,
+            recentLogs: [...recentLogs],
+            percent: Math.round(
+              6 + ratio * (sourceMode === 'both' ? 18 : 34),
+            ),
+          })
+        },
+      )
+      await setCachedLikedSongs(user.id, savedItems)
+    }
     likedCount = savedItems.length
     for (const item of savedItems) {
       if (!item.track?.id) continue

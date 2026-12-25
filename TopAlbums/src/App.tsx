@@ -19,6 +19,12 @@ import {
   selectCandidateAlbumIdsToHydrate,
 } from './lib/spotifyApi'
 import {
+  SHARED_LIKED_SONGS_CACHE_TTL_MS,
+  clearCachedLikedSongs,
+  getCachedLikedSongs,
+  setCachedLikedSongs,
+} from '../../shared/likedSongsCache'
+import {
   clearCachedLibraryDataset,
   getCachedHydratedAlbums,
   getCachedLibraryDataset,
@@ -102,6 +108,25 @@ export function App() {
           if (cached && !cancelled) {
             setDataset(cached)
             setScreen('dashboard')
+
+            if (!cached.isDemo && cached.user?.id && cached.savedTracks.length > 0) {
+              void (async () => {
+                const existingShared = await getCachedLikedSongs(cached.user.id)
+                if (!existingShared) {
+                  const fetchedTs = Date.parse(cached.fetchedAt)
+                  const remainingTtl = Number.isNaN(fetchedTs)
+                    ? SHARED_LIKED_SONGS_CACHE_TTL_MS
+                    : fetchedTs + SHARED_LIKED_SONGS_CACHE_TTL_MS - Date.now()
+                  if (remainingTtl > 0) {
+                    await setCachedLikedSongs(
+                      cached.user.id,
+                      cached.savedTracks,
+                      remainingTtl,
+                    )
+                  }
+                }
+              })()
+            }
 
             // Background check: if any candidate full albums (e.g. albums whose singles were liked) aren't hydrated yet, hydrate them seamlessly
             const candidateIds = selectCandidateAlbumIdsToHydrate(
@@ -230,6 +255,10 @@ export function App() {
   const handleLoginClick = async (forceDialog = false) => {
     try {
       setError(null)
+      if (forceDialog === true) {
+        await clearCachedLibraryDataset()
+        await clearCachedLikedSongs()
+      }
       await startSpotifyLogin({ forceDialog: forceDialog === true })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -399,6 +428,7 @@ export function App() {
     attemptedArtistImageIdsRef.current.clear()
     clearSpotifySession()
     void clearCachedLibraryDataset()
+    void clearCachedLikedSongs()
     setDataset(null)
     setScreen('login')
   }
@@ -412,6 +442,7 @@ export function App() {
       setError(null)
       attemptedArtistImageIdsRef.current.clear()
       await clearCachedLibraryDataset()
+      await clearCachedLikedSongs()
       const token = await getValidAccessToken()
       if (!token) {
         await startSpotifyLogin()
@@ -419,9 +450,13 @@ export function App() {
       }
       setProgress(INITIAL_PROGRESS)
       setScreen('loading')
-      const data = await fetchUserLibraryAndMetadata(token, (p) => {
-        setProgress(p)
-      })
+      const data = await fetchUserLibraryAndMetadata(
+        token,
+        (p) => {
+          setProgress(p)
+        },
+        { skipLikedSongsCache: true },
+      )
       setDataset(data)
       setScreen('dashboard')
     } catch (err) {

@@ -24,6 +24,7 @@ import {
   findBestInsertionPosition,
   sequencePlaylist,
 } from './lib/djSequencer'
+import { clearCachedLikedSongs } from '../../shared/likedSongsCache'
 import {
   clearCachedCrates,
   getActiveCachedCrate,
@@ -323,6 +324,7 @@ export function App() {
       setError(null)
       if (forceDialog === true) {
         await clearCachedCrates()
+        await clearCachedLikedSongs()
       }
       await startSpotifyLogin({ forceDialog: forceDialog === true })
     } catch (err) {
@@ -807,6 +809,7 @@ export function App() {
           sourceMode: chosenMode,
           playlistUrl: chosenUrl,
           skipFeatureCache: forceRefresh,
+          skipLikedSongsCache: forceRefresh,
           onProgress: (p) => {
             if (runIdRef.current === runId) {
               setAnalysisProgress(p)
@@ -818,6 +821,7 @@ export function App() {
         const prevActive = await getActiveCachedCrate().catch(() => null)
         if (prevActive && prevActive.crate.user.id !== analyzedCrate.user.id) {
           await clearCachedCrates()
+          await clearCachedLikedSongs(prevActive.crate.user.id)
         }
         if (chosenBuildMode === 'song' && chosenAnchorTrackUrl.trim()) {
           const parsedTrackId = parseTrackId(chosenAnchorTrackUrl)
@@ -861,6 +865,7 @@ export function App() {
         sourceMode: chosenMode,
         playlistUrl: chosenUrl,
         skipFeatureCache: forceRefresh,
+        skipLikedSongsCache: forceRefresh,
         onProgress: (p) => {
           if (runIdRef.current !== runId) return
           const mappedStage: SequenceStageId =
@@ -900,6 +905,7 @@ export function App() {
       const prevActive = await getActiveCachedCrate().catch(() => null)
       if (prevActive && prevActive.crate.user.id !== analyzedCrate.user.id) {
         await clearCachedCrates()
+        await clearCachedLikedSongs(prevActive.crate.user.id)
       }
       void setCachedAnalyzedCrate(analyzedCrate, {
         buildMode: chosenBuildMode,
@@ -1362,6 +1368,7 @@ export function App() {
   const handleRefreshCrate = async () => {
     if (!crate || crate.isDemo) return
     await clearCachedCrates()
+    await clearCachedLikedSongs()
     await handleContinueFromSourceDialog(
       sourceMode,
       playlistUrl,
@@ -1406,6 +1413,7 @@ export function App() {
     }
     clearSpotifySession()
     void clearCachedCrates()
+    void clearCachedLikedSongs()
     setCrate(null)
     setSetTracks([])
     setMashupTrackA(null)

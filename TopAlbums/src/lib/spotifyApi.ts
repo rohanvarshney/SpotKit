@@ -14,6 +14,10 @@ import type {
   TopTrackTimeRange,
   UserTopTrackEntry,
 } from '../types/spotify'
+import {
+  getCachedLikedSongs,
+  setCachedLikedSongs,
+} from '../../../shared/likedSongsCache'
 import { normalizeAlbumTitle, normalizeTrackTitle } from './albumScorer'
 import {
   getCachedHydratedAlbums,
@@ -506,6 +510,7 @@ function sanitizeSpotifyTrack(track: SpotifyTrackFull): SpotifyTrackFull {
 export async function fetchUserLibraryAndMetadata(
   accessToken: string,
   onProgress: (progress: LoadingProgress) => void,
+  options?: { skipLikedSongsCache?: boolean },
 ): Promise<RawLibraryDataset> {
   const recentItems: string[] = []
   const pushRecent = (label: string) => {
@@ -529,54 +534,106 @@ export async function fetchUserLibraryAndMetadata(
   const user = await spotifyFetch<SpotifyUserProfile>('/me', accessToken)
   pushRecent(`Connected as ${user.display_name || user.id}`)
 
-  // Stage 2: Fetch all Liked Songs (/me/tracks)
+  // Stage 2: Fetch all Liked Songs (/me/tracks), checking shared 24h SpotKit cache first
   const savedTracks: SpotifySavedTrackItem[] = []
-  let nextUrl: string | null = '/me/tracks?limit=50&offset=0'
   let totalLiked = 0
+  const cachedLiked = options?.skipLikedSongsCache
+    ? null
+    : await getCachedLikedSongs<SpotifyTrackFull>(user.id)
 
-  while (nextUrl) {
-    const page: PaginatedResponse<SpotifySavedTrackItem> =
-      await spotifyFetch<PaginatedResponse<SpotifySavedTrackItem>>(
-        nextUrl,
-        accessToken,
-      )
-    const items = Array.isArray(page.items) ? page.items : []
-    totalLiked = page.total || savedTracks.length + items.length
-
-    let sampleItem: SpotifyTrackFull | null = null
-    for (const item of items) {
-      if (item?.track && item.track.album && item.track.id) {
-        const normalizedTrack = sanitizeSpotifyTrack(item.track)
+  if (cachedLiked) {
+    for (const item of cachedLiked.items) {
+      if (
+        item?.track &&
+        item.track.album &&
+        item.track.id &&
+        !((item.track as { is_local?: boolean }).is_local)
+      ) {
         savedTracks.push({
           ...item,
-          track: normalizedTrack,
+          track: sanitizeSpotifyTrack(item.track),
         })
-        if (!sampleItem) {
-          sampleItem = normalizedTrack
-        }
       }
     }
-
-    if (sampleItem) {
-      pushRecent(
-        `Liked: "${sampleItem.name}" — ${sampleItem.artists?.[0]?.name ?? 'Unknown'} (${sampleItem.album?.name ?? 'Unknown Album'})`,
-      )
-    }
-
-    const ratio = totalLiked > 0 ? Math.min(1, savedTracks.length / totalLiked) : 1
+    totalLiked = savedTracks.length
+    pushRecent(
+      `Restored ${savedTracks.length.toLocaleString()} Liked Songs from shared SpotKit cache`,
+    )
     onProgress({
       stage: 'liked_songs',
       stageLabel: 'Scanning Your Liked Songs',
-      detail: `Loaded ${savedTracks.length.toLocaleString()} of ${totalLiked.toLocaleString()} liked tracks…`,
+      detail: `Restored ${savedTracks.length.toLocaleString()} Liked Songs from shared cache…`,
       likedFetched: savedTracks.length,
       likedTotal: totalLiked,
       albumsHydrated: 0,
       albumsTotal: 0,
       recentItems: [...recentItems],
-      percent: Math.round(8 + ratio * 52),
+      percent: 60,
     })
+  } else {
+    const rawItemsToCache: Array<{ added_at: string; track: SpotifyTrackFull }> =
+      []
+    let nextUrl: string | null = '/me/tracks?limit=50&offset=0'
 
-    nextUrl = page.next
+    while (nextUrl) {
+      const page: PaginatedResponse<SpotifySavedTrackItem> =
+        await spotifyFetch<PaginatedResponse<SpotifySavedTrackItem>>(
+          nextUrl,
+          accessToken,
+        )
+      const items = Array.isArray(page.items) ? page.items : []
+      totalLiked = page.total || savedTracks.length + items.length
+
+      let sampleItem: SpotifyTrackFull | null = null
+      for (const item of items) {
+        const rawTrack = item?.track as
+          | (SpotifyTrackFull & { is_local?: boolean })
+          | null
+          | undefined
+        if (!rawTrack || !rawTrack.id || rawTrack.is_local) continue
+
+        // Preserve full raw Spotify track payload for cross-tool cache sharing
+        rawItemsToCache.push({
+          added_at: item.added_at,
+          track: rawTrack,
+        })
+
+        if (rawTrack.album) {
+          const normalizedTrack = sanitizeSpotifyTrack(rawTrack)
+          savedTracks.push({
+            ...item,
+            track: normalizedTrack,
+          })
+          if (!sampleItem) {
+            sampleItem = normalizedTrack
+          }
+        }
+      }
+
+      if (sampleItem) {
+        pushRecent(
+          `Liked: "${sampleItem.name}" — ${sampleItem.artists?.[0]?.name ?? 'Unknown'} (${sampleItem.album?.name ?? 'Unknown Album'})`,
+        )
+      }
+
+      const ratio =
+        totalLiked > 0 ? Math.min(1, savedTracks.length / totalLiked) : 1
+      onProgress({
+        stage: 'liked_songs',
+        stageLabel: 'Scanning Your Liked Songs',
+        detail: `Loaded ${savedTracks.length.toLocaleString()} of ${totalLiked.toLocaleString()} liked tracks…`,
+        likedFetched: savedTracks.length,
+        likedTotal: totalLiked,
+        albumsHydrated: 0,
+        albumsTotal: 0,
+        recentItems: [...recentItems],
+        percent: Math.round(8 + ratio * 52),
+      })
+
+      nextUrl = page.next
+    }
+
+    await setCachedLikedSongs(user.id, rawItemsToCache)
   }
 
   // Stage 3: Fetch User's Top Tracks across short, medium, and long term

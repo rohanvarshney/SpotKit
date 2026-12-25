@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  clearCachedLikedSongs,
+  getCachedLikedSongs,
+  setCachedLikedSongs,
+} from '../../../shared/likedSongsCache'
 import { clearCachedCrates, setCachedTrackFeatures } from './crateCache'
 import { fetchAndAnalyzeCrate, fetchAndAnalyzeSingleTrack } from './spotifyApi'
 
@@ -17,6 +22,7 @@ describe('spotifyApi null-safety guards', () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     await clearCachedCrates()
+    await clearCachedLikedSongs()
   })
 
   it('skips local/null-artists tracks on /me/tracks without crashing progress sampling', async () => {
@@ -257,5 +263,152 @@ describe('spotifyApi null-safety guards', () => {
     expect(crate.tracks[0].featureSource).toBe('reccobeats')
     expect(crate.featureSummary.reccobeats).toBe(1)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('populates the shared Liked Songs cache and reuses it on subsequent calls without hitting /me/tracks', async () => {
+    let meTracksCalls = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/v1/me')) {
+        return jsonResponse({ id: 'shared_dj', display_name: 'DJ Shared' })
+      }
+      if (url.includes('/v1/me/tracks')) {
+        meTracksCalls += 1
+        return jsonResponse({
+          items: [
+            {
+              added_at: '2026-01-03T00:00:00Z',
+              track: {
+                id: 'trk_shared_dj',
+                name: 'Club Weapon',
+                is_local: false,
+                artists: [{ id: 'art1', name: 'Producer' }],
+                album: {
+                  id: 'alb1',
+                  name: 'Club EP',
+                  album_type: 'single',
+                  total_tracks: 4,
+                  images: [],
+                },
+                duration_ms: 220000,
+              },
+            },
+          ],
+          total: 1,
+          limit: 50,
+          offset: 0,
+          next: null,
+        })
+      }
+      if (url.includes('/v1/audio-features')) {
+        return jsonResponse({ error: { status: 403, message: 'Forbidden' } }, 403)
+      }
+      if (url.includes('api.reccobeats.com')) {
+        return jsonResponse({ content: [] })
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'liked',
+      onProgress: () => {},
+    })
+    expect(meTracksCalls).toBe(1)
+
+    const cached = await getCachedLikedSongs<{
+      id: string
+      album?: { album_type?: string; total_tracks?: number }
+    }>('shared_dj')
+    expect(cached).not.toBeNull()
+    expect(cached?.items).toHaveLength(1)
+    expect(cached?.items[0].track?.album?.album_type).toBe('single')
+    expect(cached?.items[0].track?.album?.total_tracks).toBe(4)
+
+    // Second call for the same user should reuse shared cache and skip /me/tracks
+    const crate2 = await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'liked',
+      onProgress: () => {},
+    })
+    expect(meTracksCalls).toBe(1)
+    expect(crate2.tracks).toHaveLength(1)
+    expect(crate2.tracks[0].id).toBe('trk_shared_dj')
+
+    // Explicit skipLikedSongsCache: true should bypass shared cache
+    await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'liked',
+      skipLikedSongsCache: true,
+      onProgress: () => {},
+    })
+    expect(meTracksCalls).toBe(2)
+  })
+
+  it('does not reuse another user’s shared Liked Songs cache', async () => {
+    await setCachedLikedSongs('other_dj', [
+      {
+        added_at: '2026-01-01T00:00:00Z',
+        track: {
+          id: 'other_trk',
+          name: 'Other Track',
+          is_local: false,
+          artists: [{ id: 'a1', name: 'Other' }],
+          album: { id: 'alb1', name: 'LP', images: [] },
+          duration_ms: 190000,
+        },
+      },
+    ])
+
+    let meTracksCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/v1/me')) {
+          return jsonResponse({ id: 'active_dj', display_name: 'Active DJ' })
+        }
+        if (url.includes('/v1/me/tracks')) {
+          meTracksCalls += 1
+          return jsonResponse({
+            items: [
+              {
+                added_at: '2026-01-04T00:00:00Z',
+                track: {
+                  id: 'active_trk',
+                  name: 'Active Track',
+                  is_local: false,
+                  artists: [{ id: 'a2', name: 'Active' }],
+                  album: { id: 'alb2', name: 'LP2', images: [] },
+                  duration_ms: 200000,
+                },
+              },
+            ],
+            total: 1,
+            limit: 50,
+            offset: 0,
+            next: null,
+          })
+        }
+        if (url.includes('/v1/audio-features')) {
+          return jsonResponse({ error: { status: 403, message: 'Forbidden' } }, 403)
+        }
+        if (url.includes('api.reccobeats.com')) {
+          return jsonResponse({ content: [] })
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`)
+      }),
+    )
+
+    const crate = await fetchAndAnalyzeCrate({
+      accessToken: 'test-token',
+      sourceMode: 'liked',
+      onProgress: () => {},
+    })
+    expect(meTracksCalls).toBe(1)
+    expect(crate.tracks).toHaveLength(1)
+    expect(crate.tracks[0].id).toBe('active_trk')
   })
 })
